@@ -37,6 +37,7 @@ set(TEST_TARGETS
     test_run_action
     test_settings_dialog
     test_launcher_copy
+    test_ui_accessibility
     test_clipboard_provider
     test_ipc
     test_hotkey_backend
@@ -108,6 +109,18 @@ target_sources(test_settings_dialog PRIVATE
     ${CMAKE_SOURCE_DIR}/include/nexus/ui/settings_dialog.hpp ${CMAKE_SOURCE_DIR}/include/nexus/ui/theme.hpp)
 target_link_libraries(test_settings_dialog PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 set_tests_properties(test_settings_dialog PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+# Launcher window + result rows + settings dialog, all offscreen. TIMEOUT so a stuck modal fails fast.
+target_sources(test_ui_accessibility PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ui/launcher_window.cpp ${CMAKE_SOURCE_DIR}/src/ui/result_widget.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/settings_dialog.cpp ${CMAKE_SOURCE_DIR}/src/ui/theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/query_manager.cpp ${CMAKE_SOURCE_DIR}/src/ui/run_action.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/copy_result.cpp
+    ${CMAKE_SOURCE_DIR}/include/nexus/ui/launcher_window.hpp ${CMAKE_SOURCE_DIR}/include/nexus/ui/settings_dialog.hpp
+    ${CMAKE_SOURCE_DIR}/include/nexus/ui/theme.hpp ${CMAKE_SOURCE_DIR}/include/nexus/ui/query_manager.hpp
+    ${CMAKE_SOURCE_DIR}/include/nexus/ui/result_widget.hpp)
+target_link_libraries(test_ui_accessibility PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+set_tests_properties(test_ui_accessibility PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen TIMEOUT 60)
 
 # Local-socket test: uses a per-process socket name, never the running launcher's.
 target_sources(test_ipc PRIVATE ${CMAKE_SOURCE_DIR}/src/ui/ipc.cpp)

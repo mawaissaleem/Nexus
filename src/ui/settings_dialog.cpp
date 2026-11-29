@@ -83,7 +83,8 @@ void AliasEditDialog::setup_ui() {
     form_layout->addRow("Target:", target_container);
 
     type_badge_ = new QLabel(this);
-    type_badge_->setStyleSheet("padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;");
+    type_badge_->setStyleSheet("padding: 3px 8px; border-radius: 4px; font-size: " + font_size(11) +
+                               "; font-weight: 600;");
     form_layout->addRow("Detected Type:", type_badge_);
 
     main_layout->addLayout(form_layout);
@@ -176,7 +177,7 @@ public:
     }
 
     QSize sizeHint() const override {
-        QFontMetrics fm(font());
+        QFontMetrics fm(label_font());
         int w = 32 + fm.horizontalAdvance(text()) + 8;
         int h = std::max(24, fm.height() + 6);
         return QSize(w, h);
@@ -214,12 +215,16 @@ protected:
 
         // Draw label text
         painter.setPen(underMouse() ? palette_.check_text_hover : QColor(palette_.text));
-        QFont f = font();
-        f.setPointSize(10);
-        f.setWeight(QFont::DemiBold);
-        painter.setFont(f);
+        painter.setFont(label_font());
         QRect text_rect(30, 0, width() - 30, h);
         painter.drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter, text());
+
+        // Keyboard focus ring around the whole row, in the accent colour.
+        if (hasFocus()) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(palette_.accent), 2));
+            painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 5, 5);
+        }
     }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     void enterEvent(QEnterEvent* event) override {
@@ -236,6 +241,13 @@ protected:
     }
 
 private:
+    // The application font, semi-bold, so desktop font scaling applies.
+    QFont label_font() const {
+        QFont f = font();
+        f.setWeight(QFont::DemiBold);
+        return f;
+    }
+
     const Palette& palette_;  // the owning dialog's, updated in place on theme change
 };
 }
@@ -257,11 +269,13 @@ SettingsDialog::SettingsDialog(core::ConfigManager& config, core::AliasManager& 
     : QDialog(parent), theme_(theme), hooks_(std::move(hooks)), palette_(theme.palette()), config_(config),
       aliases_(aliases) {
     setWindowTitle("Nexus Settings & Configuration");
-    resize(640, 480);
     setMinimumSize(540, 400);
 
     apply_theme();
     setup_ui();
+    // Larger desktop fonts need more room than the default size; open big enough for every tab.
+    ensurePolished();
+    resize(QSize(640, 480).expandedTo(minimumSizeHint()));
     reload_aliases();
     reload_directories();
     reload_exclusions();
@@ -307,7 +321,9 @@ void SettingsDialog::apply_theme() {
                   "  color: " +
                   p.text +
                   ";"
-                  "  font-size: 13px;"
+                  "  font-size: " +
+                  font_size(13) +
+                  ";"
                   "}"
                   "QTabWidget::pane {"
                   "  border: 1px solid " +
@@ -317,7 +333,6 @@ void SettingsDialog::apply_theme() {
                   p.panel +
                   ";"
                   "  border-radius: 8px;"
-                  "  padding: 10px;"
                   "}"
                   "QTabBar::tab {"
                   "  background: " +
@@ -327,7 +342,9 @@ void SettingsDialog::apply_theme() {
                   p.text_dim +
                   ";"
                   "  padding: 8px 20px;"
-                  "  font-size: 13px;"
+                  "  font-size: " +
+                  font_size(13) +
+                  ";"
                   "  font-weight: 600;"
                   "  border-top-left-radius: 6px;"
                   "  border-top-right-radius: 6px;"
@@ -375,7 +392,9 @@ void SettingsDialog::apply_theme() {
                   "  padding: 6px 10px;"
                   "  border: none;"
                   "  font-weight: 600;"
-                  "  font-size: 12px;"
+                  "  font-size: " +
+                  font_size(12) +
+                  ";"
                   "}"
                   "QPushButton {"
                   "  background-color: " +
@@ -390,7 +409,17 @@ void SettingsDialog::apply_theme() {
                   "  border-radius: 6px;"
                   "  padding: 6px 14px;"
                   "  font-weight: 600;"
-                  "  font-size: 12px;"
+                  "  font-size: " +
+                  font_size(12) +
+                  ";"
+                  "}"
+                  "QTabBar::tab:focus {"
+                  "  border: 1px solid " +
+                  p.accent +
+                  ";"
+                  "  border-bottom: 2px solid " +
+                  p.accent +
+                  ";"
                   "}"
                   "QPushButton:hover {"
                   "  background-color: " +
@@ -412,7 +441,7 @@ void SettingsDialog::apply_theme() {
                   "  color: " +
                   p.on_accent +
                   ";"
-                  "  border: none;"
+                  "  border: 2px solid transparent;"  // room for the focus ring, so focus does not resize it
                   "  padding: 6px 16px;"
                   "}"
                   "QPushButton#dangerBtn:hover {"
@@ -427,25 +456,33 @@ void SettingsDialog::apply_theme() {
                   "  color: " +
                   p.text_soft +
                   ";"
-                  "  font-size: 12px;"
+                  "  font-size: " +
+                  font_size(12) +
+                  ";"
                   "}"
                   "QLabel#hintLabel {"
                   "  color: " +
                   p.alias_hint +
                   ";"
-                  "  font-size: 11px;"
+                  "  font-size: " +
+                  font_size(11) +
+                  ";"
                   "}"
                   "QLabel#infoLabel {"
                   "  color: " +
                   p.config_info +
                   ";"
-                  "  font-size: 11px;"
+                  "  font-size: " +
+                  font_size(11) +
+                  ";"
                   "}"
                   "QLabel#optionDesc {"
                   "  color: " +
                   p.text_dim +
                   ";"
-                  "  font-size: 12px;"
+                  "  font-size: " +
+                  font_size(12) +
+                  ";"
                   "  line-height: 1.4;"
                   "  border: none;"
                   "  background: transparent;"
@@ -473,9 +510,15 @@ void SettingsDialog::apply_theme() {
                   "  border-radius: 6px;"
                   "  padding: 6px 10px;"
                   "}"
-                  "QLineEdit:focus {"
+                  "QLineEdit:focus, QSpinBox:focus, QPushButton:focus, QTableWidget:focus, QListWidget:focus {"
                   "  border: 1px solid " +
                   p.accent +
+                  ";"
+                  "}"
+                  // The accent-filled button has no border, so its focus ring is a contrasting one.
+                  "QPushButton#primaryBtn:focus {"
+                  "  border: 2px solid " +
+                  p.text_strong +
                   ";"
                   "}");
 }
@@ -493,12 +536,14 @@ void SettingsDialog::setup_ui() {
     auto* alias_tab = new QWidget();
     auto* alias_layout = new QVBoxLayout(alias_tab);
     alias_layout->setSpacing(10);
-    alias_layout->setContentsMargins(8, 8, 8, 8);
+    // Inset lives in the page margins, not pane padding: Qt leaves pane padding out of the minimum size.
+    alias_layout->setContentsMargins(18, 18, 18, 18);
 
     // Filter + Add header row
     auto* alias_header_layout = new QHBoxLayout();
     alias_search_ = new QLineEdit(alias_tab);
     alias_search_->setPlaceholderText("🔍 Filter aliases...");
+    alias_search_->setAccessibleName("Filter aliases");
     connect(alias_search_, &QLineEdit::textChanged, this, &SettingsDialog::on_filter_aliases);
     alias_header_layout->addWidget(alias_search_, 1);
 
@@ -511,6 +556,7 @@ void SettingsDialog::setup_ui() {
 
     // Table
     alias_table_ = new QTableWidget(alias_tab);
+    alias_table_->setAccessibleName("Aliases");
     alias_table_->setColumnCount(3);
     alias_table_->setHorizontalHeaderLabels({"Nickname", "Type", "Target (Link / Path / App)"});
     alias_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
@@ -550,7 +596,7 @@ void SettingsDialog::setup_ui() {
     auto* dir_tab = new QWidget();
     auto* dir_layout = new QVBoxLayout(dir_tab);
     dir_layout->setSpacing(10);
-    dir_layout->setContentsMargins(8, 8, 8, 8);
+    dir_layout->setContentsMargins(18, 18, 18, 18);
 
     auto* dir_desc =
         new QLabel("Nexus searches these directories for files and folders when you type in the search bar:", dir_tab);
@@ -558,6 +604,7 @@ void SettingsDialog::setup_ui() {
     dir_layout->addWidget(dir_desc);
 
     dir_list_ = new QListWidget(dir_tab);
+    dir_list_->setAccessibleName("Search directories");
     dir_layout->addWidget(dir_list_, 1);
 
     auto* dir_actions = new QHBoxLayout();
@@ -588,19 +635,23 @@ void SettingsDialog::setup_ui() {
 
     exclusion_list_ = new QListWidget(dir_tab);
     exclusion_list_->setMaximumHeight(110);
+    exclusion_list_->setAccessibleName("Excluded names");
     dir_layout->addWidget(exclusion_list_);
 
     auto* excl_actions = new QHBoxLayout();
     exclusion_edit_ = new QLineEdit(dir_tab);
     exclusion_edit_->setPlaceholderText("e.g. node_modules");
+    exclusion_edit_->setAccessibleName("Name to exclude");
     connect(exclusion_edit_, &QLineEdit::returnPressed, this, &SettingsDialog::on_add_exclusion);
     excl_actions->addWidget(exclusion_edit_, 1);
     auto* add_excl_btn = new QPushButton("Add", dir_tab);
     connect(add_excl_btn, &QPushButton::clicked, this, &SettingsDialog::on_add_exclusion);
+    add_excl_btn->setAccessibleName("Add excluded name");
     excl_actions->addWidget(add_excl_btn);
     auto* remove_excl_btn = new QPushButton("Remove Selected", dir_tab);
     remove_excl_btn->setObjectName("dangerBtn");
     connect(remove_excl_btn, &QPushButton::clicked, this, &SettingsDialog::on_remove_exclusion);
+    remove_excl_btn->setAccessibleName("Remove selected excluded name");
     excl_actions->addWidget(remove_excl_btn);
     dir_layout->addLayout(excl_actions);
 
@@ -612,7 +663,7 @@ void SettingsDialog::setup_ui() {
     auto* nav_tab = new QWidget();
     auto* nav_layout = new QVBoxLayout(nav_tab);
     nav_layout->setSpacing(14);
-    nav_layout->setContentsMargins(12, 12, 12, 12);
+    nav_layout->setContentsMargins(22, 22, 22, 22);
 
     auto* card = new QWidget(nav_tab);
     card->setObjectName("navCard");
@@ -645,6 +696,7 @@ void SettingsDialog::setup_ui() {
     auto* theme_label = new QLabel("Theme:", card);
     theme_label->setStyleSheet("border: none; background: transparent;");
     theme_combo_ = new QComboBox(card);
+    theme_combo_->setAccessibleName("Theme");
     theme_combo_->addItem("Dark", static_cast<int>(utils::ThemeMode::Dark));
     theme_combo_->addItem("Light", static_cast<int>(utils::ThemeMode::Light));
     theme_combo_->addItem("System", static_cast<int>(utils::ThemeMode::System));
@@ -659,6 +711,7 @@ void SettingsDialog::setup_ui() {
     shortcut_label->setStyleSheet("border: none; background: transparent;");
     shortcut_edit_ = new QLineEdit(QString::fromStdString(config_.get_shortcut()), card);
     shortcut_edit_->setPlaceholderText("e.g. Alt+Space, Ctrl+Shift+K");
+    shortcut_edit_->setAccessibleName("Global shortcut");
     auto* shortcut_apply = new QPushButton("Apply", card);
     connect(shortcut_apply, &QPushButton::clicked, this, &SettingsDialog::on_apply_shortcut);
     connect(shortcut_edit_, &QLineEdit::returnPressed, this, &SettingsDialog::on_apply_shortcut);
@@ -691,7 +744,7 @@ void SettingsDialog::setup_ui() {
     auto* search_tab = new QWidget();
     auto* search_layout = new QVBoxLayout(search_tab);
     search_layout->setSpacing(14);
-    search_layout->setContentsMargins(12, 12, 12, 12);
+    search_layout->setContentsMargins(22, 22, 22, 22);
 
     auto* search_card = new QWidget(search_tab);
     search_card->setObjectName("navCard");
@@ -703,6 +756,7 @@ void SettingsDialog::setup_ui() {
     auto* count_label = new QLabel("Results shown:", search_card);
     count_label->setStyleSheet("border: none; background: transparent;");
     auto* count_spin = new QSpinBox(search_card);
+    count_spin->setAccessibleName("Results shown");
     count_spin->setRange(core::ConfigManager::kMinResultCount, core::ConfigManager::kMaxResultCount);
     count_spin->setValue(config_.get_result_count());
     connect(count_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int n) {

@@ -14,6 +14,7 @@
 #include <QWindow>
 #include <QGuiApplication>
 #include <QGraphicsDropShadowEffect>
+#include <QAccessible>
 
 namespace nexus::ui {
 
@@ -37,7 +38,6 @@ LauncherWindow::LauncherWindow(std::shared_ptr<core::SearchEngine> search_engine
 void LauncherWindow::setup_ui() {
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
     setAttribute(Qt::WA_TranslucentBackground);
-    setFixedWidth(680);
 
     auto* main_layout = new QVBoxLayout(this);
     main_layout->setContentsMargins(10, 10, 10, 10);
@@ -70,6 +70,8 @@ void LauncherWindow::setup_ui() {
 
     search_input_ = new QLineEdit(container_);
     search_input_->setPlaceholderText("Search applications, calc 125 * 37, or > commands...");
+    search_input_->setAccessibleName("Search");
+    search_input_->setAccessibleDescription(search_input_->placeholderText());
     search_input_->installEventFilter(this);
     connect(search_input_, &QLineEdit::textChanged, this, &LauncherWindow::on_text_changed);
     search_layout->addWidget(search_input_, 1);
@@ -83,9 +85,17 @@ void LauncherWindow::setup_ui() {
 
     // 2. Results List
     result_list_ = new QListWidget(container_);
+    // No focus on purpose: the search field keeps typing focus and drives the list with Up/Down.
     result_list_->setFocusPolicy(Qt::NoFocus);
+    result_list_->setAccessibleName("Results");
     connect(result_list_, &QListWidget::itemClicked, this, &LauncherWindow::on_item_clicked);
     connect(result_list_, &QListWidget::currentRowChanged, this, [this](int row) {
+        // The list never has focus, so Qt would not announce the new current row on its own.
+        if (row >= 0 && QAccessible::isActive()) {
+            QAccessibleEvent announce(result_list_, QAccessible::Focus);
+            announce.setChild(row);
+            QAccessible::updateAccessibility(&announce);
+        }
         for (int i = 0; i < result_list_->count(); ++i) {
             auto* item = result_list_->item(i);
             auto* widget = qobject_cast<ResultWidget*>(result_list_->itemWidget(item));
@@ -143,7 +153,9 @@ void LauncherWindow::apply_palette() {
                                  "  color: " +
                                  p.text_strong +
                                  ";"
-                                 "  font-size: 18px;"
+                                 "  font-size: " +
+                                 font_size(18) +
+                                 ";"
                                  "  font-weight: 500;"
                                  "  padding: 4px;"
                                  "  selection-background-color: " +
@@ -179,15 +191,17 @@ void LauncherWindow::apply_palette() {
                                 "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {"
                                 "  height: 0px;"
                                 "}");
-    hint_label_->setStyleSheet("color: " + p.hint + "; font-size: 11px; font-weight: 500;");
-    brand_label_->setStyleSheet("color: " + p.brand + "; font-size: 11px; font-weight: 600;");
+    hint_label_->setStyleSheet("color: " + p.hint + "; font-size: " + font_size(11) + "; font-weight: 500;");
+    brand_label_->setStyleSheet("color: " + p.brand + "; font-size: " + font_size(11) + "; font-weight: 600;");
     settings_btn_->setStyleSheet("QPushButton {"
                                  "  background: transparent;"
                                  "  color: " +
                                  p.hint +
                                  ";"
                                  "  border: none;"
-                                 "  font-size: 11px;"
+                                 "  font-size: " +
+                                 font_size(11) +
+                                 ";"
                                  "  font-weight: 600;"
                                  "  padding: 2px 6px;"
                                  "  border-radius: 4px;"
@@ -205,6 +219,14 @@ void LauncherWindow::apply_palette() {
             widget->set_palette(p);
         }
     }
+    fit_width();
+}
+
+void LauncherWindow::fit_width() {
+    // Design width at normal fonts; larger desktop fonts widen the window so the footer is not clipped.
+    constexpr int kDesignWidth = 680;
+    ensurePolished();
+    setFixedWidth(std::max(kDesignWidth, minimumSizeHint().width()));
 }
 
 void LauncherWindow::center_on_screen() {
@@ -316,12 +338,18 @@ void LauncherWindow::update_results(const std::vector<core::SearchResult>& resul
         auto* item = new QListWidgetItem(result_list_);
         auto* widget = new ResultWidget(res, theme_.palette(), result_list_);
         item->setSizeHint(widget->sizeHint());
+        item->setData(Qt::AccessibleTextRole, widget->accessibleName());
+        item->setData(Qt::AccessibleDescriptionRole, widget->accessibleDescription());
         result_list_->addItem(item);
         result_list_->setItemWidget(item, widget);
     }
 
-    int visible_items = std::min<int>(results.size(), 6);
-    int list_height = visible_items * 52;
+    // Row height follows the font, so add up the real rows instead of assuming one size.
+    const int visible_items = std::min<int>(results.size(), 6);
+    int list_height = 0;
+    for (int i = 0; i < visible_items; ++i) {
+        list_height += result_list_->item(i)->sizeHint().height();
+    }
     result_list_->setFixedHeight(list_height);
     result_list_->show();
 
@@ -373,6 +401,7 @@ void LauncherWindow::update_footer_hint() {
     } else {
         hint_label_->setText("↑↓ Navigate   •   ↵ Launch   •   Esc Close");
     }
+    fit_width();
 }
 
 void LauncherWindow::select_next_result() {

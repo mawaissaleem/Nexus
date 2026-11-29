@@ -29,6 +29,10 @@ struct Palette {
     [[nodiscard]] static Palette light();
 };
 
+// Style-sheet font size for a design size given in px: scaled from the application font (13 px = the
+// application font), so desktop font scaling applies. Returned as e.g. "10.5pt".
+[[nodiscard]] QString font_size(int reference_px);
+
 // Owns the active palette and tells windows when it changes. Not persisted here: the caller saves the mode.
 class ThemeController : public QObject {
     Q_OBJECT

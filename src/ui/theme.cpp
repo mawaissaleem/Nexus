@@ -1,5 +1,6 @@
 #include "nexus/ui/theme.hpp"
 #include <QEvent>
+#include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleHints>
@@ -86,6 +87,14 @@ Palette Palette::light() {
     p.check_text_hover = QColor(0, 0, 0);
     p.target_text = QColor(40, 80, 140);
     return p;
+}
+
+QString font_size(int reference_px) {
+    constexpr double kReferencePx = 13.0;
+    constexpr double kFallbackPt = 10.0;  // pixel-sized application fonts report no point size
+    const double app_pt = QGuiApplication::font().pointSizeF();
+    const double base_pt = app_pt > 0 ? app_pt : kFallbackPt;
+    return QString::number(base_pt * reference_px / kReferencePx, 'f', 1) + "pt";
 }
 
 ThemeController::ThemeController(utils::ThemeMode mode, QObject* parent)

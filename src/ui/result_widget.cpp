@@ -85,6 +85,12 @@ void ResultWidget::setup_ui() {
     badge_label_->setAlignment(Qt::AlignCenter);
     layout->addWidget(badge_label_);
 
+    // Screen readers read the row as title, then subtitle and provider.
+    setAccessibleName(QString::fromStdString(result_.title));
+    QString description = QString::fromStdString(result_.subtitle);
+    if (!description.isEmpty()) description += ", ";
+    setAccessibleDescription(description + QString::fromStdString(result_.provider_id));
+
     set_selected(false);
 }
 
@@ -107,8 +113,9 @@ void ResultWidget::set_selected(bool selected) {
                       ";"
                       "  border-radius: 8px;"
                       "}");
-        title_label_->setStyleSheet("color: " + p.text_strong + "; font-weight: 700; font-size: 14px;");
-        subtitle_label_->setStyleSheet("color: " + p.subtitle_selected + "; font-size: 12px;");
+        title_label_->setStyleSheet("color: " + p.text_strong + "; font-weight: 700; font-size: " + font_size(14) +
+                                    ";");
+        subtitle_label_->setStyleSheet("color: " + p.subtitle_selected + "; font-size: " + font_size(12) + ";");
         badge_label_->setStyleSheet("background-color: " + p.accent +
                                     ";"
                                     "color: " +
@@ -116,7 +123,9 @@ void ResultWidget::set_selected(bool selected) {
                                     ";"
                                     "border-radius: 4px;"
                                     "padding: 3px 8px;"
-                                    "font-size: 11px;"
+                                    "font-size: " +
+                                    font_size(11) +
+                                    ";"
                                     "font-weight: 600;");
     } else {
         indicator_bar_->setStyleSheet("background-color: transparent;");
@@ -125,8 +134,8 @@ void ResultWidget::set_selected(bool selected) {
                       "  border: 1px solid transparent;"
                       "  border-radius: 8px;"
                       "}");
-        title_label_->setStyleSheet("color: " + p.title + "; font-weight: 500; font-size: 14px;");
-        subtitle_label_->setStyleSheet("color: " + p.subtitle_dim + "; font-size: 12px;");
+        title_label_->setStyleSheet("color: " + p.title + "; font-weight: 500; font-size: " + font_size(14) + ";");
+        subtitle_label_->setStyleSheet("color: " + p.subtitle_dim + "; font-size: " + font_size(12) + ";");
         badge_label_->setStyleSheet("background-color: " + p.overlay("0.08") +
                                     ";"
                                     "color: " +
@@ -134,7 +143,9 @@ void ResultWidget::set_selected(bool selected) {
                                     ";"
                                     "border-radius: 4px;"
                                     "padding: 2px 8px;"
-                                    "font-size: 11px;"
+                                    "font-size: " +
+                                    font_size(11) +
+                                    ";"
                                     "font-weight: 500;");
     }
 }
