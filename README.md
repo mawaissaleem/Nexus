@@ -4,7 +4,7 @@ A fast, keyboard-first productivity launcher for Linux.
 
 Press `Alt + Space`, type, press Enter. Nexus finds applications, evaluates expressions, opens files and folders, runs shell commands, and resolves your own aliases — from one window, without touching the mouse.
 
-> **Version 0.8.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
+> **Version 0.9.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
 
 ![Nexus launcher](docs/media/demo.gif)
 
@@ -78,7 +78,9 @@ Esc             Close
 ## Known issues
 
 - **Wayland hotkey without the portal.** On Wayland desktops that have neither the `GlobalShortcuts` portal nor GNOME, bind `nexus --toggle` yourself in the compositor's settings. See [Wayland](#wayland).
-- **AppImage.** Your own `QT_QPA_PLATFORMTHEME` is not passed on to launched programs. The folder button in Settings does not clean the AppImage variables, so that file manager still inherits them. Python 3 is not bundled; the web and system plugins need `python3` on the system.
+- **AppImage.** Your own `QT_QPA_PLATFORMTHEME` is not passed on to launched programs. Python 3 is not bundled; the web and system plugins need `python3` on the system.
+- **Settings and config.** Settings toggles and excluded names do not report a failed save, and a broken config file is only logged (Nexus starts with defaults and keeps the original).
+- **Fonts.** A change of the desktop font while Nexus runs needs a restart. At very large fonts the launcher can be wider than a small screen.
 
 
 ## Requirements
@@ -320,7 +322,7 @@ cmake --build build-debug -j$(nproc)
 ctest --test-dir build-debug --output-on-failure
 ```
 
-The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, query parsing, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the command line, single-instance messaging, and a check that each layer includes only the layers it may depend on and no Qt outside the UI. Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
+The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, query parsing, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the Settings dialog's error messages, the command line, single-instance messaging, accessibility of the launcher, result rows and Settings (screen-reader names, focus, sizing at large fonts, run offscreen), and a check that each layer includes only the layers it may depend on and no Qt outside the UI. Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
 
 Every test has one label. Run a group with `ctest --test-dir build-debug -L <label>`:
 
@@ -371,7 +373,8 @@ The specification targets under 50 ms per query and under 20 ms for cached queri
 | ~~0.6.0~~ | **Shipped.** URL opening, unit conversion, confirmation for destructive commands, exit-status messages, `--version`, install target with desktop entry and systemd user unit |
 | ~~0.7.0~~ | **Shipped.** Wayland hotkey through the `GlobalShortcuts` portal (for example KDE Plasma 5.27+ and GNOME 48+) or a one-click GNOME custom shortcut in Settings, sturdier destructive-command check |
 | ~~0.8.0~~ | **Shipped.** `.deb` and AppImage packages, integration, failure and performance test suites, config and data never read from the current directory or `/tmp`, per-user single-instance socket |
-| 1.0.0 | Stable plugin API, accessibility, security review |
+| ~~0.9.0~~ | **Shipped.** Errors that say why (CLI, tray, Settings), screen-reader names, desktop font size and focus rings, pinned AppImage runtime |
+| 1.0.0 | Stable plugin API, security review |
 
 The file index, schema migrations and benchmarks were first planned for
 0.2.0. That release ended up being only about how search runs internally,

@@ -8,6 +8,61 @@ version is `0`, expect breaking changes between minor versions.
 
 ---
 
+## [0.9.0] — YYYY-MM-DD
+
+Errors now say why they happened, and the launcher and Settings work with
+screen readers, larger desktop fonts and keyboard focus.
+
+### Added
+
+- Screen readers get names for the search field, the result list, each result
+  (title, then subtitle and source) and the Settings controls. The newly
+  selected result is announced as you move through the list.
+- A visible focus ring in Settings (tabs, buttons, lists, tables, the
+  shortcut field and the keyboard rows).
+
+### Changed
+
+- Failures now name the reason instead of only saying "failed". For example
+  `can't add /nope: no such directory`, `there is no alias named "foo"`,
+  `can't start "foo": No such file or directory`, `can't write <path>:
+  Permission denied` and `"<text>" is not a valid shortcut: use modifiers
+  plus a key, like Alt+Space or Ctrl+Shift+K`. They show in the CLI, in the
+  launcher's tray messages and in Settings dialogs.
+- CLI failures print `Failed: <reason>` on stderr. A history database that
+  can't be used, such as one from a newer Nexus, now says why.
+- Failure messages in the tray read `"<name>" failed:` followed by the
+  reason. They now also appear when an application or other action could
+  not start, not only when a shell command failed.
+- Text in the launcher and Settings follows your desktop's font size instead
+  of fixed pixel sizes. The launcher widens, result rows grow and Settings
+  opens large enough when the font is big.
+- **Open Folder** in Settings now opens through the same launch path as the
+  rest of Nexus, so under an AppImage the file manager no longer inherits the
+  AppImage's variables.
+- The AppImage runtime is pinned by release tag and checked against a SHA256
+  hash when building, like the other packaging tools.
+
+### Fixed
+
+- Starting a shell command no longer risks hanging when another thread holds
+  a stdio lock at that moment.
+- `nexus history clear` no longer reports success when the history database
+  can't be opened. It now prints why, with the path, clears nothing and exits
+  with an error.
+
+### Known issues
+
+- Settings toggles (result count, enabled sources, theme, history, Ctrl+N/P)
+  and excluded names do not report a failed save.
+- A broken config file is only logged, and Nexus starts with defaults.
+- A change of the desktop font while Nexus runs needs a restart to apply.
+- At very large fonts the launcher can be wider than a small screen.
+- Inside an AppImage, your own `QT_QPA_PLATFORMTHEME` is not passed on to
+  launched programs.
+- The AppImage does not bundle Python 3; the web and system plugins need
+  `python3` on the system.
+
 ## [0.8.0] — 2026-11-25
 
 Nexus ships as a `.deb` and an AppImage, and no longer reads its config,
@@ -591,6 +646,7 @@ Documented here deliberately rather than discovered by the next person.
 | Dependencies | Qt (`Core`, `Gui`, `Widgets`, `Network`), SQLite3, libX11 |
 | Desktop environments tested | Whatever the maintainer runs daily (X11-based). Not yet verified across GNOME, KDE, and XFCE independently |
 
+[0.9.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.8.0
 [0.7.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.7.0
 [0.6.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.6.0
