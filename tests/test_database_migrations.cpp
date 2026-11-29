@@ -8,6 +8,7 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 namespace {
 
@@ -17,8 +18,9 @@ struct TempDbFile {
     TempDbFile() {
         static std::atomic<uint64_t> counter{0};
         auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = std::filesystem::temp_directory_path() /
-               ("nexus_test_migration_" + std::to_string(now) + "_" + std::to_string(++counter) + ".db");
+        const std::string name = "nexus_test_migration_" + std::to_string(getpid()) + "_" + std::to_string(now) + "_" +
+                                 std::to_string(++counter) + ".db";
+        path = std::filesystem::temp_directory_path() / name;
     }
 
     ~TempDbFile() {
@@ -100,6 +102,11 @@ void test_fresh_db() {
     assert(raw_table_exists(temp_file.string(), "files"));
     assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 4);
     assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 4);
+
+    // Migration 4: the covering index replaces the narrower one.
+    const std::string index_count = "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='";
+    assert(raw_query_int(temp_file.string(), index_count + "idx_usage_query_norm_ts';") == 1);
+    assert(raw_query_int(temp_file.string(), index_count + "idx_usage_query_norm';") == 0);
 }
 
 void test_legacy_db() {

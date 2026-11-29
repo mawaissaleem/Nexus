@@ -151,3 +151,17 @@ foreach(test_name ${ALL_TESTS})
     endif()
     set_tests_properties(${test_name} PROPERTIES LABELS ${label})
 endforeach()
+
+# One default timeout so a hung test fails in a minute, not after ctest's 1500 s default.
+# Tests that set their own TIMEOUT above keep it; the perf test gets more room.
+# Register new tests before ALL_TESTS is read above, or they get no timeout.
+foreach(test_name ${ALL_TESTS})
+    get_test_property(${test_name} TIMEOUT existing_timeout)
+    if(NOT existing_timeout)
+        set(timeout 60)
+        if(test_name IN_LIST PERF_TESTS)
+            set(timeout 600)
+        endif()
+        set_tests_properties(${test_name} PROPERTIES TIMEOUT ${timeout})
+    endif()
+endforeach()

@@ -194,7 +194,8 @@ int main() {
 
     // open_path_or_url must keep redirected descriptors open until xdg-open starts.
     {
-        const auto fake_bin = std::filesystem::temp_directory_path() / "nexus_test_xdg_open";
+        const auto fake_bin =
+            std::filesystem::temp_directory_path() / ("nexus_test_xdg_open_" + std::to_string(getpid()));
         std::filesystem::remove_all(fake_bin);
         std::filesystem::create_directories(fake_bin);
         std::filesystem::create_symlink("/usr/bin/true", fake_bin / "xdg-open");

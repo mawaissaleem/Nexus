@@ -4,12 +4,17 @@
 #include <fstream>
 #include <filesystem>
 #include <cassert>
+#include <cstdlib>
+#include <chrono>
+#include <thread>
+#include <unistd.h>
 
 int main() {
     using namespace nexus::index;
     using namespace nexus::core;
 
-    std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "nexus_test_desktop";
+    const std::string pid = std::to_string(getpid());
+    std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / ("nexus_test_desktop_" + pid);
     std::filesystem::create_directories(temp_dir);
     std::filesystem::path test_desktop_file = temp_dir / "test_app.desktop";
 
@@ -48,9 +53,10 @@ int main() {
     assert(argv && *argv == (std::vector<std::string>{"test-editor", "--new-window"}));
 
     // Regression: a malicious filename must not be interpreted by a shell.
-    const auto temp_root = std::filesystem::temp_directory_path() / "nexus_test_injection";
+    // A fake xdg-open goes first on PATH and records its first argument.
+    const auto temp_root = std::filesystem::temp_directory_path() / ("nexus_test_injection_" + pid);
     std::filesystem::create_directories(temp_root);
-    const auto marker_path = std::filesystem::temp_directory_path() / "nexus_shell_injection_marker";
+    const auto marker_path = std::filesystem::temp_directory_path() / ("nexus_shell_injection_marker_" + pid);
     std::filesystem::remove(marker_path);
 
     const auto injection_name = std::string("x\"; touch ") + marker_path.string() + ";\"";
@@ -60,7 +66,36 @@ int main() {
         out << "payload\n";
     }
 
-    static_cast<void>(Executor::open_path_or_url(malicious_path.string()));  // only the marker matters here
+    const auto fake_bin = temp_root / "bin";
+    const auto recorded = temp_root / "recorded.txt";
+    std::filesystem::create_directories(fake_bin);
+    {
+        std::ofstream fake(fake_bin / "xdg-open");
+        fake << "#!/bin/sh\nprintf '%s' \"$1\" > '" << recorded.string() << ".tmp' && mv '" << recorded.string()
+             << ".tmp' '" << recorded.string() << "'\n";
+    }
+    std::filesystem::permissions(fake_bin / "xdg-open", std::filesystem::perms::owner_all);
+
+    const char* current_path = std::getenv("PATH");
+    const bool had_path = current_path != nullptr;
+    const std::string saved_path = current_path ? current_path : "";
+    setenv("PATH", (fake_bin.string() + ":/bin:/usr/bin").c_str(), 1);
+    const bool opened = static_cast<bool>(Executor::open_path_or_url(malicious_path.string()));
+    if (had_path) {
+        setenv("PATH", saved_path.c_str(), 1);
+    } else {
+        unsetenv("PATH");
+    }
+    assert(opened);
+
+    // The opener runs detached: wait until the fake has written its argument.
+    for (int i = 0; i < 250 && !std::filesystem::exists(recorded); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::ifstream recorded_in(recorded);
+    std::string got;
+    std::getline(recorded_in, got);
+    assert(got == malicious_path.string());
     assert(!std::filesystem::exists(marker_path));
 
     std::filesystem::remove_all(temp_root);
