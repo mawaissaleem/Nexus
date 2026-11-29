@@ -8,7 +8,7 @@ version is `0`, expect breaking changes between minor versions.
 
 ---
 
-## [0.9.0] — YYYY-MM-DD
+## [0.9.0] — 2026-11-29
 
 Errors now say why they happened, and the launcher and Settings work with
 screen readers, larger desktop fonts and keyboard focus.
