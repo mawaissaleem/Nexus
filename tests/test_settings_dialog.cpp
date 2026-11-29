@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <unistd.h>
@@ -87,8 +88,26 @@ int main(int argc, char** argv) {
     CHECK_EQ(changed, 1);
     QApplication::processEvents();  // the unused reader above runs now, not inside the next warning
 
-    // Saves fail here: the config file's directory does not exist.
+    // A shortcut that was not applied: the field goes back to the stored one, not the rejected text.
+    outcome = utils::Status::error("can't write /x/config.json: Read-only file system");
+    auto* shortcut_field = find_named<QLineEdit>(dialog, "Global shortcut");
+    assert(shortcut_field);
+    shortcut_field->setText("Ctrl+Shift+K");
+    shown.clear();
+    read_warning();
+    apply->click();
+    CHECK_EQ(applied, std::string("Ctrl+Shift+K"));
+    assert(!shown.isEmpty());
+    CHECK_EQ(shortcut_field->text().toStdString(), config.get_shortcut());
+    CHECK_EQ(changed, 1);
+
+    // Saves fail here: the config file's directory does not exist. A temp HOME makes the default search
+    // directory list (HOME itself) the same on every machine.
+    const char* real_home = std::getenv("HOME");
+    const std::string saved_home = real_home ? real_home : "";
+    setenv("HOME", dir.c_str(), 1);
     core::ConfigManager unsaved((dir / "missing_dir" / "config.json").string());
+    if (real_home) setenv("HOME", saved_home.c_str(), 1);
     ui::SettingsHooks unsaved_hooks;
     unsaved_hooks.providers = {{"shell", "Shell commands"}};
     int rebuilds = 0;
@@ -143,6 +162,33 @@ int main(int argc, char** argv) {
     excluded->setCurrentRow(0);
     expect_not_saved([&] { exclude_remove->click(); });
     CHECK_EQ(excluded->count(), stored_count);
+
+    // Removing a directory asks first: say Yes to the question, then read the warning that follows it.
+    auto* dirs = find_named<QListWidget>(stuck, "Search directories");
+    auto* remove_dir = find_labelled<QPushButton>(stuck, "Remove Selected");
+    assert(dirs && remove_dir);
+    CHECK_EQ(dirs->count(), 1);
+    dirs->setCurrentRow(0);
+    shown.clear();
+    QTimer answer;
+    QObject::connect(&answer, &QTimer::timeout, [&] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr) return;
+        // question() reads the clicked button, not the result code, so the button has to be clicked.
+        if (auto* yes = box->button(QMessageBox::Yes)) {
+            yes->click();
+            return;
+        }
+        shown = box->text();
+        box->done(QMessageBox::Ok);
+    });
+    answer.start(10);
+    remove_dir->click();
+    answer.stop();
+    assert(shown.contains("missing_dir"));
+    CHECK_EQ(dirs->count(), 1);  // still listed, because it is still stored
+    CHECK_EQ(unsaved.get_search_directories().size(), std::size_t{1});
+
     CHECK_EQ(rebuilds, 0);
     CHECK_EQ(stuck_changed, 0);
 

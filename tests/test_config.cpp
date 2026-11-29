@@ -12,6 +12,20 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+static std::string read_all(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// Files a save leaves next to its target while it writes ("<name>.tmp-..."); none may survive a save.
+static int temp_files_in(const std::filesystem::path& dir) {
+    int count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        if (entry.path().filename().string().find(".tmp-") != std::string::npos) ++count;
+    }
+    return count;
+}
+
 int main() {
     using namespace nexus::core;
 
@@ -357,6 +371,55 @@ int main() {
         fs::remove_all(dir);
     }
 
+    // A save replaces the file in one step but keeps its permission bits, and a symlinked config (dotfiles)
+    // stays a symlink: the real file next to its own folder is replaced.
+    {
+        const fs::path dir = fs::temp_directory_path() / ("nexus_config_replace_" + pid);
+        fs::remove_all(dir);
+        fs::create_directories(dir / "dotfiles");
+        const fs::path real = dir / "dotfiles" / "config.json";
+        const fs::path link = dir / "config.json";
+        std::ofstream(real) << "{}";
+        const auto user_only = fs::perms::owner_read | fs::perms::owner_write;
+        fs::permissions(real, user_only);
+        fs::create_symlink(real, link);
+        ConfigManager linked(link.string());
+        assert(linked.set_result_count(9));
+        assert(fs::is_symlink(link));
+        assert(read_all(real).find("\"result_count\": 9") != std::string::npos);
+        CHECK_EQ(static_cast<int>(fs::status(real).permissions()), static_cast<int>(user_only));
+        CHECK_EQ(temp_files_in(dir) + temp_files_in(dir / "dotfiles"), 0);
+
+        // A dangling link (dotfiles not written yet) still points where the file belongs: it is created there.
+        const fs::path fresh = dir / "dotfiles" / "fresh.json";
+        const fs::path dangling = dir / "fresh.json";
+        fs::create_symlink(fs::path("dotfiles") / "fresh.json", dangling);
+        ConfigManager first_save(dangling.string());
+        assert(first_save.set_result_count(7));
+        assert(fs::is_symlink(dangling));
+        assert(read_all(fresh).find("\"result_count\": 7") != std::string::npos);
+        CHECK_EQ(temp_files_in(dir) + temp_files_in(dir / "dotfiles"), 0);
+
+        // A link into a folder that does not exist fails the save and leaves the link alone.
+        const fs::path nowhere = dir / "missing" / "config.json";
+        const fs::path broken = dir / "broken.json";
+        fs::create_symlink(nowhere, broken);
+        ConfigManager no_folder(broken.string());
+        assert(!no_folder.set_result_count(5));
+        assert(fs::is_symlink(broken));
+        CHECK_EQ(fs::read_symlink(broken).string(), nowhere.string());
+        assert(!fs::exists(dir / "missing"));
+
+        // Links that point at each other fail the save instead of replacing one of them with a file.
+        fs::create_symlink(dir / "loop_b.json", dir / "loop_a.json");
+        fs::create_symlink(dir / "loop_a.json", dir / "loop_b.json");
+        ConfigManager looped((dir / "loop_a.json").string());
+        assert(!looped.set_result_count(5));
+        assert(fs::is_symlink(dir / "loop_a.json") && fs::is_symlink(dir / "loop_b.json"));
+        CHECK_EQ(temp_files_in(dir) + temp_files_in(dir / "dotfiles"), 0);
+        fs::remove_all(dir);
+    }
+
     // The constructor keeps why its file could not be used, for the GUI to show once at start.
     {
         const fs::path dir = fs::temp_directory_path() / ("nexus_config_startup_" + pid);
@@ -412,7 +475,13 @@ int main() {
             assert(!denied && has(denied, "inner") && has(denied, "Permission denied"));
         }
 
-        // A soft file-size limit makes the write fail late, inside close(), the way a full disk does.
+        // A soft file-size limit makes the write fail part-way, the way a full disk does. The saved file must
+        // stay exactly as it was, and no half-written temp file may be left next to it.
+        const fs::path saved_file = dir / "config.json";
+        const std::string before = read_all(saved_file);
+        assert(before.size() > 16);
+        const auto dirs_before = manager.get_search_directories();
+        fs::create_directories(dir / "extra");
         signal(SIGXFSZ, SIG_IGN);
         rlimit old_limit{};
         getrlimit(RLIMIT_FSIZE, &old_limit);
@@ -420,9 +489,19 @@ int main() {
         tiny.rlim_cur = 16;
         setrlimit(RLIMIT_FSIZE, &tiny);
         const auto too_big = manager.save();
+        const auto shortcut_not_saved = manager.set_shortcut("Ctrl+Shift+K");
+        const auto dir_not_added = manager.add_search_directory((dir / "extra").string());
+        const auto dir_not_removed = manager.remove_search_directory(dir.string());
         setrlimit(RLIMIT_FSIZE, &old_limit);
         signal(SIGXFSZ, SIG_DFL);
-        assert(!too_big && has(too_big, (dir / "config.json").string()) && has(too_big, "File too large"));
+        assert(!too_big && has(too_big, saved_file.string()) && has(too_big, "File too large"));
+        CHECK_EQ(read_all(saved_file), before);
+        CHECK_EQ(temp_files_in(dir), 0);
+
+        // The setters that failed above kept the stored value, like every other setter.
+        assert(!shortcut_not_saved && !dir_not_added && !dir_not_removed);
+        CHECK_EQ(manager.get_shortcut(), std::string("Alt+Space"));
+        assert(manager.get_search_directories() == dirs_before);
 
         fs::remove_all(dir);
     }

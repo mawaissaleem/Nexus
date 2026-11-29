@@ -30,6 +30,7 @@ int main() {
         core::AliasManager aliases((root / "config" / "aliases.json").string());
         app::Services s = app::make_services(config, aliases, {});
         CHECK_EQ(app::startup_problems(config, aliases, *s.db), std::string());
+        CHECK_EQ(app::startup_problems(config, aliases, *s.db, "Bind a key"), std::string("Bind a key"));
         app::shutdown_services(s);
     }
 
@@ -56,6 +57,25 @@ int main() {
         }
         app::shutdown_services(s);
         fs::permissions(db_file, fs::perms::owner_read | fs::perms::owner_write);
+    }
+
+    // A corrupt database: the GUI keeps working on memory, and the one start notice names the file, the reason
+    // and, after it, the shortcut hint, so neither replaces the other.
+    {
+        const fs::path db_file = root / "data" / "nexus" / "nexus.db";
+        fs::remove(root / "config" / "config.json");
+        fs::remove(root / "config" / "aliases.json");
+        std::ofstream(db_file, std::ios::trunc) << std::string(4096, 'x');
+
+        core::ConfigManager config((root / "config" / "config.json").string());
+        core::AliasManager aliases((root / "config" / "aliases.json").string());
+        app::Services s = app::make_services(config, aliases, {});
+        assert(s.db->is_open());
+        const std::string text = app::startup_problems(config, aliases, *s.db, "Bind a key");
+        assert(has(text, db_file.string()) && has(text, "not a database") && has(text, "history is not saved"));
+        CHECK_EQ(static_cast<int>(std::count(text.begin(), text.end(), '\n')), 1);
+        CHECK_EQ(text.substr(text.rfind('\n') + 1), std::string("Bind a key"));
+        app::shutdown_services(s);
     }
 
     fs::remove_all(root);

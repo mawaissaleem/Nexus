@@ -39,9 +39,10 @@ make_services(core::ConfigManager& config, core::AliasManager& aliases,
 void shutdown_services(Services& s, std::chrono::milliseconds grace = std::chrono::milliseconds(500));
 
 // What the GUI tells the user once at start: a config or aliases file it could not use, or a database that fell
-// back to memory. One problem per line, each naming the file; empty when there is nothing to say.
+// back to memory, then `shortcut_hint` if given. One per line, each problem naming the file; empty when there is
+// nothing to say. One text for all, because a second tray balloon replaces the first.
 [[nodiscard]] std::string startup_problems(const core::ConfigManager& config, const core::AliasManager& aliases,
-                                           const index::Database& db);
+                                           const index::Database& db, const std::string& shortcut_hint = "");
 
 // What the file indexer needs, read on the calling thread so worker threads never race the Settings dialog.
 [[nodiscard]] index::FileIndexOptions file_index_options(const core::ConfigManager& config);

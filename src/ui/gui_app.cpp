@@ -237,28 +237,34 @@ private:
             if (reason == QSystemTrayIcon::Trigger) launcher_->toggle_launcher();
         });
 
-        const bool tray_available = QSystemTrayIcon::isSystemTrayAvailable();
-        if (tray_available) tray_icon_.show();
+        if (QSystemTrayIcon::isSystemTrayAvailable()) tray_icon_.show();
+    }
 
-        // Once per process start, only when no hotkey backend works. Without a tray only the log line is shown.
+    // Once per process start, only when no hotkey backend works; empty otherwise.
+    std::string shortcut_hint() const {
         const auto backend = shortcut_mgr_.backend();
-        if (backend == utils::HotkeyBackend::GnomeCustom || backend == utils::HotkeyBackend::None) {
-            QString hint =
-                "Global shortcuts don't work on Wayland. Bind `nexus --toggle` to a key in your compositor settings.";
-            if (backend == utils::HotkeyBackend::GnomeCustom) {
-                hint = "Global shortcuts don't work on Wayland. Open Nexus Settings and click \"Set up GNOME "
-                       "shortcut\", or bind `nexus --toggle` in GNOME's keyboard settings.";
-            }
-            NEXUS_LOG_WARN(hint.toStdString());
-            if (tray_available) tray_icon_.showMessage("Nexus", hint, QSystemTrayIcon::Warning, 10000);
+        if (backend == utils::HotkeyBackend::GnomeCustom) {
+            return "Global shortcuts don't work on Wayland. Open Nexus Settings and click \"Set up GNOME shortcut\", "
+                   "or bind `nexus --toggle` in GNOME's keyboard settings.";
         }
+        if (backend == utils::HotkeyBackend::None) {
+            return "Global shortcuts don't work on Wayland. Bind `nexus --toggle` to a key in your "
+                   "compositor settings.";
+        }
+        return "";
     }
 
     // Once per start: settings, aliases or history that fell back to defaults or memory would otherwise only be logged.
     void report_startup_problems() {
-        const QString text = QString::fromStdString(app::startup_problems(config_, aliases_, *services_.db));
-        if (text.isEmpty()) return;
-        if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        const bool tray = QSystemTrayIcon::isSystemTrayAvailable();
+        const std::string hint = shortcut_hint();
+        if (!hint.empty()) NEXUS_LOG_WARN(hint);
+        // Without a tray the hint is only logged. With one it shares the balloon: a second would replace the first.
+        const std::string balloon_hint = tray ? hint : std::string();
+        const std::string problems = app::startup_problems(config_, aliases_, *services_.db, balloon_hint);
+        if (problems.empty()) return;
+        const QString text = QString::fromStdString(problems);
+        if (tray) {
             tray_icon_.showMessage("Nexus", text, QSystemTrayIcon::Warning, 15000);
             return;
         }

@@ -32,7 +32,7 @@ static void corrupt_database() {
     const fs::path db_path = root / "corrupt.db";
     write_file(db_path, std::string(4096, 'x'));
     index::Database db(db_path.string());
-    const utils::Status opened = db.open();
+    const utils::Status opened = db.open(index::Database::MemoryFallback::refuse);
     assert(!opened);
     assert(!db.is_open());
     assert(opened.message().find("corrupt.db") != std::string::npos);
@@ -40,6 +40,15 @@ static void corrupt_database() {
     assert(db.load_applications().empty());
     assert(db.find_files("x").empty());
     assert(!db.record_usage("app", "q"));
+
+    // By default it falls back to memory and names the file and the reason, so the GUI can say so.
+    index::Database fallback(db_path.string());
+    assert(fallback.open() && fallback.is_open());
+    const std::string why = fallback.persistence().message();
+    assert(why.find("corrupt.db") != std::string::npos && why.find("not a database") != std::string::npos);
+    std::ifstream after(db_path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(after), {}};
+    CHECK_EQ(bytes, std::string(4096, 'x'));  // the file itself is left alone
 }
 
 // A directory that cannot be read, or does not exist, is skipped; the other directories still index.

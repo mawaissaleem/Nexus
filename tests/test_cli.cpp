@@ -197,6 +197,17 @@ int main() {
         fs::permissions(db_file, fs::perms::owner_read | fs::perms::owner_write);
     }
 
+    // A writable file in a folder this user can't write: history clear refuses it like a read-only file, since
+    // sqlite can't create its journal there. Root ignores the permission bits, so the check is skipped there.
+    if (geteuid() != 0) {
+        const fs::path db_dir = data_home / "nexus";
+        fs::permissions(db_dir, fs::perms::owner_read | fs::perms::owner_exec);
+        r = run({"history", "clear"}, config, aliases);
+        fs::permissions(db_dir, fs::perms::owner_all);
+        assert(r.rc == 1 && has(r.err, (db_dir / "nexus.db").string()) && has(r.err, "not writable") && r.out.empty());
+        assert(has(r.err, "nothing was cleared"));
+    }
+
     // An unwritable data dir: history clear must not clear an in-memory stand-in and report success.
     // Root ignores the permission bits, so the check is skipped there.
     const fs::path locked_data = root / "locked";

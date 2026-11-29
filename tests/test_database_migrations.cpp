@@ -352,8 +352,17 @@ void test_newer_than_binary() {
 
     {
         nexus::index::Database db(temp_file.string());
-        assert(!db.open());
+        assert(!db.open(nexus::index::Database::MemoryFallback::refuse));
         assert(!db.is_open());
+    }
+
+    // By default it runs on memory and says which file it left alone and why, instead of having no database.
+    {
+        nexus::index::Database db(temp_file.string());
+        assert(db.open() && db.is_open());
+        const std::string why = db.persistence().message();
+        assert(why.find(temp_file.string()) != std::string::npos && why.find("schema is newer") != std::string::npos);
+        assert(db.record_usage("app", "q") && db.get_usage_count("app") == 1);
     }
 
     // Contents must be completely untouched
@@ -422,7 +431,7 @@ void test_corrupted_schema_version() {
 
     // open() must fail cleanly and is_open() must be false
     nexus::index::Database db(temp_file.string());
-    assert(!db.open());
+    assert(!db.open(nexus::index::Database::MemoryFallback::refuse));
     assert(!db.is_open());
     assert(db.schema_version() == 0);
 }

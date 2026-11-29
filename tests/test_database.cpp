@@ -220,6 +220,30 @@ int main() {
         fs::remove_all(d);
     }
 
+    // A writable file in a folder this user can't write: sqlite can't create its journal there, so every write
+    // would fail later. Treated like a read-only file. Root can write anyway, so it is skipped there.
+    if (geteuid() != 0) {
+        const fs::path d = fs::temp_directory_path() / ("nexus_db_rodir_" + std::to_string(getpid()));
+        fs::remove_all(d);
+        fs::create_directories(d);
+        const fs::path file = d / "nexus.db";
+        {
+            Database make(file.string());
+            assert(make.open());
+        }
+        fs::permissions(d, fs::perms::owner_read | fs::perms::owner_exec);
+        Database locked(file.string());
+        assert(locked.open());
+        const auto persisted = locked.persistence();
+        assert(!persisted && has(persisted.message(), file.string()) && has(persisted.message(), "not writable"));
+        assert(locked.record_usage("app", "a") && locked.get_usage_count("app") == 1);  // the memory copy works
+        locked.close();
+        const auto refused = locked.open(Database::MemoryFallback::refuse);
+        assert(!refused && !locked.is_open() && has(refused.message(), "not writable"));
+        fs::permissions(d, fs::perms::owner_all);
+        fs::remove_all(d);
+    }
+
     // No usable data dir (unset or relative HOME and XDG_DATA_HOME): in-memory DB, never a file in /tmp or cwd.
     {
         namespace fs = std::filesystem;

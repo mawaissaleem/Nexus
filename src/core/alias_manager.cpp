@@ -1,4 +1,5 @@
 #include "nexus/core/alias_manager.hpp"
+#include "nexus/utils/atomic_write.hpp"
 #include "nexus/utils/json.hpp"
 #include "nexus/utils/logger.hpp"
 #include "nexus/utils/xdg.hpp"
@@ -130,34 +131,23 @@ utils::Status AliasManager::save() {
         NEXUS_LOG_ERROR("No config directory; aliases not saved");
         return utils::Status::error("can't save aliases: there is no usable config directory");
     }
-    std::ofstream file(file_path_);
-    if (!file.is_open()) {
-        const utils::Status status = utils::Status::from_errno("can't write " + file_path_, errno);
-        NEXUS_LOG_ERROR(status.message());
-        return status;
-    }
-
-    file << "[\n";
+    std::ostringstream out;
+    out << "[\n";
     for (size_t i = 0; i < aliases_.size(); ++i) {
-        file << "  {\n";
-        file << "    \"name\": " << utils::json_quote(aliases_[i].name) << ",\n";
-        file << "    \"target\": " << utils::json_quote(aliases_[i].target) << "\n";
-        file << "  }";
+        out << "  {\n";
+        out << "    \"name\": " << utils::json_quote(aliases_[i].name) << ",\n";
+        out << "    \"target\": " << utils::json_quote(aliases_[i].target) << "\n";
+        out << "  }";
         if (i + 1 < aliases_.size()) {
-            file << ",";
+            out << ",";
         }
-        file << "\n";
+        out << "\n";
     }
-    file << "]\n";
+    out << "]\n";
 
-    // Close now so a write that failed late (disk full) is caught here and not lost in the destructor.
-    file.close();
-    if (file.fail()) {
-        const utils::Status status = utils::Status::from_errno("can't write " + file_path_, errno);
-        NEXUS_LOG_ERROR(status.message());
-        return status;
-    }
-    return {};
+    const utils::Status written = utils::write_file_atomically(file_path_, out.str());
+    if (!written) NEXUS_LOG_ERROR(written.message());
+    return written;
 }
 
 std::vector<AliasEntry> AliasManager::get_aliases() const {

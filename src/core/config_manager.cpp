@@ -1,4 +1,5 @@
 #include "nexus/core/config_manager.hpp"
+#include "nexus/utils/atomic_write.hpp"
 #include "nexus/utils/logger.hpp"
 #include "nexus/utils/json.hpp"
 #include "nexus/utils/shortcut.hpp"
@@ -192,50 +193,38 @@ utils::Status ConfigManager::save() {
         NEXUS_LOG_ERROR("No config directory; settings not saved");
         return utils::Status::error("can't save settings: there is no usable config directory");
     }
-    std::ofstream file(config_file_path_);
-    if (!file.is_open()) {
-        const utils::Status status = utils::Status::from_errno("can't write " + config_file_path_, errno);
-        NEXUS_LOG_ERROR(status.message());
-        return status;
-    }
-
-    file << "{\n";
-    file << "  \"enable_ctrl_np_navigation\": " << (enable_ctrl_np_navigation_ ? "true" : "false") << ",\n";
-    file << "  \"history_enabled\": " << (history_enabled_ ? "true" : "false") << ",\n";
-    file << "  \"theme\": " << utils::json_quote(utils::theme_mode_name(theme_)) << ",\n";
-    file << "  \"global_shortcut\": " << utils::json_quote(shortcut_) << ",\n";
-    file << "  \"result_count\": " << result_count_ << ",\n";
-    file << "  \"clipboard_retention\": " << clipboard_retention_ << ",\n";
-    file << "  \"disabled_providers\": [";
+    std::ostringstream out;
+    out << "{\n";
+    out << "  \"enable_ctrl_np_navigation\": " << (enable_ctrl_np_navigation_ ? "true" : "false") << ",\n";
+    out << "  \"history_enabled\": " << (history_enabled_ ? "true" : "false") << ",\n";
+    out << "  \"theme\": " << utils::json_quote(utils::theme_mode_name(theme_)) << ",\n";
+    out << "  \"global_shortcut\": " << utils::json_quote(shortcut_) << ",\n";
+    out << "  \"result_count\": " << result_count_ << ",\n";
+    out << "  \"clipboard_retention\": " << clipboard_retention_ << ",\n";
+    out << "  \"disabled_providers\": [";
     for (size_t i = 0; i < disabled_providers_.size(); ++i) {
-        file << (i ? ", " : "") << utils::json_quote(disabled_providers_[i]);
+        out << (i ? ", " : "") << utils::json_quote(disabled_providers_[i]);
     }
-    file << "],\n";
-    file << "  \"search_directories\": [\n";
+    out << "],\n";
+    out << "  \"search_directories\": [\n";
     for (size_t i = 0; i < search_directories_.size(); ++i) {
-        file << "    " << utils::json_quote(search_directories_[i]);
+        out << "    " << utils::json_quote(search_directories_[i]);
         if (i + 1 < search_directories_.size()) {
-            file << ",";
+            out << ",";
         }
-        file << "\n";
+        out << "\n";
     }
-    file << "  ],\n";
-    file << "  \"file_exclusions\": [\n";
+    out << "  ],\n";
+    out << "  \"file_exclusions\": [\n";
     for (size_t i = 0; i < file_exclusions_.size(); ++i) {
-        file << "    " << utils::json_quote(file_exclusions_[i]) << (i + 1 < file_exclusions_.size() ? "," : "")
-             << "\n";
+        out << "    " << utils::json_quote(file_exclusions_[i]) << (i + 1 < file_exclusions_.size() ? "," : "") << "\n";
     }
-    file << "  ]\n";
-    file << "}\n";
+    out << "  ]\n";
+    out << "}\n";
 
-    // Close now so a write that failed late (disk full) is caught here and not lost in the destructor.
-    file.close();
-    if (file.fail()) {
-        const utils::Status status = utils::Status::from_errno("can't write " + config_file_path_, errno);
-        NEXUS_LOG_ERROR(status.message());
-        return status;
-    }
-    return {};
+    const utils::Status written = utils::write_file_atomically(config_file_path_, out.str());
+    if (!written) NEXUS_LOG_ERROR(written.message());
+    return written;
 }
 
 std::vector<std::string> ConfigManager::get_search_directories() const {
@@ -260,13 +249,9 @@ utils::Status ConfigManager::add_search_directory(const std::string& path) {
     std::string canonical = std::filesystem::canonical(expanded, ec).string();
     if (canonical.empty()) canonical = expanded;
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (std::find(search_directories_.begin(), search_directories_.end(), canonical) == search_directories_.end()) {
-            search_directories_.push_back(canonical);
-        }
-    }
-    return save();
+    std::vector<std::string> dirs = get_search_directories();
+    if (std::find(dirs.begin(), dirs.end(), canonical) == dirs.end()) dirs.push_back(canonical);
+    return set_and_save(search_directories_, std::move(dirs));
 }
 
 utils::Status ConfigManager::remove_search_directory(const std::string& path) {
@@ -275,17 +260,12 @@ utils::Status ConfigManager::remove_search_directory(const std::string& path) {
     std::string canonical = std::filesystem::canonical(expanded, ec).string();
     if (canonical.empty()) canonical = expanded;
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = std::remove_if(search_directories_.begin(), search_directories_.end(),
-                                 [&](const std::string& d) { return d == canonical || d == path || d == expanded; });
-        if (it != search_directories_.end()) {
-            search_directories_.erase(it, search_directories_.end());
-        } else {
-            return utils::Status::error(path + " is not in the search directory list");
-        }
-    }
-    return save();
+    std::vector<std::string> dirs = get_search_directories();
+    const auto it = std::remove_if(dirs.begin(), dirs.end(),
+                                   [&](const std::string& d) { return d == canonical || d == path || d == expanded; });
+    if (it == dirs.end()) return utils::Status::error(path + " is not in the search directory list");
+    dirs.erase(it, dirs.end());
+    return set_and_save(search_directories_, std::move(dirs));
 }
 
 std::vector<std::string> ConfigManager::get_file_exclusions() const {
@@ -367,11 +347,7 @@ utils::Status ConfigManager::set_shortcut(const std::string& shortcut) {
         const std::string hint = "use modifiers plus a key, like Alt+Space or Ctrl+Shift+K";
         return utils::Status::error("\"" + shortcut + "\" is not a valid shortcut: " + hint);
     }
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        shortcut_ = shortcut;
-    }
-    return save();
+    return set_and_save(shortcut_, shortcut);
 }
 
 }  // namespace nexus::core

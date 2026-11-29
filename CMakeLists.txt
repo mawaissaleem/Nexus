@@ -51,6 +51,7 @@ add_library(nexus_utils STATIC
     src/utils/theme.cpp
     src/utils/fs_watcher.cpp
     src/utils/xdg.cpp
+    src/utils/atomic_write.cpp
 )
 target_include_directories(nexus_utils PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <cstdlib>
 #include <sstream>
+#include <unistd.h>
 
 namespace nexus::index {
 
@@ -31,6 +32,13 @@ std::vector<std::string> split_string(const std::string& s, char delim) {
         if (!token.empty()) tokens.push_back(token);
     }
     return tokens;
+}
+
+// The folder holding `db_file` takes new files (sqlite's journal), not just the file itself.
+bool directory_writable(const std::string& db_file) {
+    std::filesystem::path dir = std::filesystem::path(db_file).parent_path();
+    if (dir.empty()) dir = ".";
+    return ::access(dir.c_str(), W_OK) == 0;
 }
 
 }  // namespace
@@ -318,8 +326,14 @@ utils::Status Database::open(MemoryFallback fallback) {
         if (rc == SQLITE_OK) {
             sqlite3_busy_timeout(db_, 5000);
             // A file this user can't write still opens, read-only, and would then drop every write without a word.
-            if (sqlite3_db_readonly(db_, "main") != 1) return true;
-            reason = "the file is read-only";
+            // Same for a folder it can't write: sqlite can't create the journal there, so every write fails later.
+            if (sqlite3_db_readonly(db_, "main") == 1) {
+                reason = "the file is read-only";
+            } else if (path != ":memory:" && !directory_writable(path)) {
+                reason = "its folder is not writable";
+            } else {
+                return true;
+            }
             sqlite3_close(db_);
             db_ = nullptr;
             return false;
@@ -348,14 +362,16 @@ utils::Status Database::open(MemoryFallback fallback) {
     };
 
     persistence_ = {};
-    if (!no_data_dir_ && try_open_path(db_path_)) {
-        NEXUS_LOG_DEBUG("Opened database at " + db_path_);
-        return finish_open(db_path_);
-    }
-
-    utils::Status unusable = utils::Status::error("can't open the database " + db_path_ + ": " + reason);
+    utils::Status unusable;
     if (no_data_dir_) {
         unusable = utils::Status::error("can't find the database: HOME and XDG_DATA_HOME are unset or relative");
+    } else if (!try_open_path(db_path_)) {
+        unusable = utils::Status::error("can't open the database " + db_path_ + ": " + reason);
+    } else {
+        NEXUS_LOG_DEBUG("Opened database at " + db_path_);
+        const utils::Status ready = finish_open(db_path_);
+        if (ready) return ready;
+        unusable = ready;  // corrupt file or newer schema
     }
     if (fallback == MemoryFallback::refuse) return unusable;
 

@@ -22,9 +22,9 @@ public:
     ~Database();
 
     // The Status says why the database could not be used (corrupt file, schema newer than this build, ...).
-    // By default an unwritable location or read-only file is not an error: the database falls back to memory and
-    // says why in the log and in persistence(). Callers that change the data on disk refuse that fallback, so they
-    // never report work done on a throwaway copy.
+    // By default an unusable file (read-only, in a read-only folder, corrupt, newer schema) or location is not an
+    // error: the database falls back to memory and says why in the log and in persistence(). Callers that change
+    // the data on disk refuse that fallback, so they never report work done on a throwaway copy.
     enum class MemoryFallback { allow, refuse };
     utils::Status open(MemoryFallback fallback = MemoryFallback::allow);
     // After open() fell back to memory: which file could not be used and why (nothing is saved). Ok otherwise.

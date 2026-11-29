@@ -15,8 +15,8 @@ public:
     explicit ConfigManager(const std::string& config_path);
     static std::string resolve_config_path();
 
-    // Each Status says why it failed (missing or unwritable file, bad directory, ...). The plain value setters
-    // (exclusions, result count, providers, navigation, history, theme) keep the old value when the save fails.
+    // Each Status says why it failed (missing or unwritable file, bad directory, ...). Every setter keeps the old
+    // value when the save fails.
     utils::Status load(const std::string& custom_path = "");
     utils::Status save();
     // Why the constructor could not use its file (malformed or unreadable); ok when it loaded or does not exist yet.

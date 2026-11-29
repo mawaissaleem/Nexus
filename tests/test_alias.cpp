@@ -19,6 +19,11 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+static std::string read_all(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 int main() {
     using namespace nexus::core;
     using namespace nexus::providers;
@@ -426,7 +431,11 @@ int main() {
         assert(manager.add_alias("x", "https://x.example"));  // writes aliases.json in the temp dir
         assert(manager.remove_alias("x"));
 
-        // A soft file-size limit makes the write fail late, inside close(), the way a full disk does.
+        // A soft file-size limit makes the write fail part-way, the way a full disk does. The saved file must
+        // stay exactly as it was, and no half-written temp file may be left next to it.
+        const fs::path saved_file = dir / "aliases.json";
+        const std::string before = read_all(saved_file);
+        assert(before.size() > 16);
         signal(SIGXFSZ, SIG_IGN);
         rlimit old_limit{};
         getrlimit(RLIMIT_FSIZE, &old_limit);
@@ -436,7 +445,11 @@ int main() {
         const auto too_big = manager.save();
         setrlimit(RLIMIT_FSIZE, &old_limit);
         signal(SIGXFSZ, SIG_DFL);
-        assert(!too_big && has(too_big, (dir / "aliases.json").string()) && has(too_big, "File too large"));
+        assert(!too_big && has(too_big, saved_file.string()) && has(too_big, "File too large"));
+        CHECK_EQ(read_all(saved_file), before);
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            assert(entry.path().filename().string().find(".tmp-") == std::string::npos);
+        }
 
         // Saving an alias from the launcher reports the write failure, not just "failed".
         const fs::path unwritable = dir / "missing_dir" / "aliases.json";

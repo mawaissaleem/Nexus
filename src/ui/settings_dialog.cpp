@@ -963,8 +963,11 @@ void SettingsDialog::on_remove_directory() {
                                      QMessageBox::Yes | QMessageBox::No);
     if (res == QMessageBox::Yes) {
         const utils::Status status = config_.remove_search_directory(path.toStdString());
-        if (!status) warn_failed("Failed to Remove Directory", status);
         reload_directories();
+        if (!status) {
+            warn_failed("Failed to Remove Directory", status);
+            return;
+        }
         if (hooks_.directories_changed) hooks_.directories_changed();
         emit settings_changed();
     }
@@ -1063,6 +1066,7 @@ void SettingsDialog::on_apply_shortcut() {
     const utils::Status status = hooks_.apply_shortcut(text);
     if (!status) {
         warn_failed("Shortcut Not Applied", status);
+        shortcut_edit_->setText(QString::fromStdString(config_.get_shortcut()));
         return;
     }
     emit settings_changed();

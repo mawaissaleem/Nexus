@@ -63,12 +63,13 @@ void shutdown_services(Services& s, std::chrono::milliseconds grace) {
 }
 
 std::string startup_problems(const core::ConfigManager& config, const core::AliasManager& aliases,
-                             const index::Database& db) {
+                             const index::Database& db, const std::string& shortcut_hint) {
     std::vector<std::string> lines;
     if (!config.load_status()) lines.push_back(config.load_status().message());
     if (!aliases.load_status()) lines.push_back(aliases.load_status().message());
     const utils::Status persisted = db.persistence();
     if (!persisted) lines.push_back(persisted.message() + "; history is not saved until Nexus can use it");
+    if (!shortcut_hint.empty()) lines.push_back(shortcut_hint);
 
     std::string text;
     for (const auto& line : lines) {
