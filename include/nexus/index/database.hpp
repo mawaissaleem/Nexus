@@ -22,10 +22,13 @@ public:
     ~Database();
 
     // The Status says why the database could not be used (corrupt file, schema newer than this build, ...).
-    // By default an unwritable location is not an error: the database falls back to memory and says so in the log.
-    // Callers that change the data on disk refuse that fallback, so they never report work done on a throwaway copy.
+    // By default an unwritable location or read-only file is not an error: the database falls back to memory and
+    // says why in the log and in persistence(). Callers that change the data on disk refuse that fallback, so they
+    // never report work done on a throwaway copy.
     enum class MemoryFallback { allow, refuse };
     utils::Status open(MemoryFallback fallback = MemoryFallback::allow);
+    // After open() fell back to memory: which file could not be used and why (nothing is saved). Ok otherwise.
+    [[nodiscard]] utils::Status persistence() const;
     void close();
     [[nodiscard]] bool is_open() const noexcept { return db_ != nullptr; }
 
@@ -77,7 +80,9 @@ private:
     // Initialize tables and apply migrations (caller must hold mutex_)
     bool init_schema();
 
-    std::string db_path_;
+    std::string db_path_;      // the file asked for; stays the real path after a fallback so messages name it
+    bool no_data_dir_{false};  // the default path was wanted, but HOME and XDG_DATA_HOME gave no usable dir
+    utils::Status persistence_;
     sqlite3* db_{nullptr};
     mutable std::mutex mutex_;
     std::optional<std::vector<Migration>> custom_migrations_;

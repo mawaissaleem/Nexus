@@ -38,6 +38,7 @@ std::vector<std::string> split_string(const std::string& s, char delim) {
 Database::Database(std::string db_path) : db_path_(std::move(db_path)) {
     if (db_path_.empty()) {
         db_path_ = default_db_path();
+        no_data_dir_ = db_path_ == ":memory:";
     }
 }
 
@@ -45,12 +46,8 @@ Database::~Database() { close(); }
 
 std::string Database::default_db_path() {
     const std::filesystem::path base = utils::xdg_user_dir("XDG_DATA_HOME", std::filesystem::path(".local") / "share");
-    if (base.empty()) {
-        // No /tmp or cwd fallback: a DB planted there could inject exec lines.
-        NEXUS_LOG_WARN("No usable data directory (HOME and XDG_DATA_HOME unset or relative); "
-                       "using in-memory database");
-        return ":memory:";
-    }
+    // No /tmp or cwd fallback: a DB planted there could inject exec lines. open() says so when it uses memory.
+    if (base.empty()) return ":memory:";
     return (base / "nexus" / "nexus.db").string();
 }
 
@@ -304,7 +301,7 @@ utils::Status Database::open(MemoryFallback fallback) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_) return {};
 
-    std::string reason;  // why try_open_path failed, for callers that refuse the memory fallback
+    std::string reason;  // why try_open_path failed, for the refusal or the fallback message
     auto try_open_path = [this, &reason](const std::string& path) -> bool {
         if (path != ":memory:") {
             std::filesystem::path p(path);
@@ -320,8 +317,12 @@ utils::Status Database::open(MemoryFallback fallback) {
         int rc = sqlite3_open(path.c_str(), &db_);
         if (rc == SQLITE_OK) {
             sqlite3_busy_timeout(db_, 5000);
-            db_path_ = path;
-            return true;
+            // A file this user can't write still opens, read-only, and would then drop every write without a word.
+            if (sqlite3_db_readonly(db_, "main") != 1) return true;
+            reason = "the file is read-only";
+            sqlite3_close(db_);
+            db_ = nullptr;
+            return false;
         }
         reason = "out of memory";
         if (db_) {
@@ -332,13 +333,12 @@ utils::Status Database::open(MemoryFallback fallback) {
         return false;
     };
 
-    auto finish_open = [this]() -> utils::Status {
+    auto finish_open = [this](const std::string& path) -> utils::Status {
         if (!init_schema()) {
             // Newer-schema and similar refusals are not sqlite errors, so errmsg has nothing useful to say.
             std::string reason = sqlite3_errmsg(db_);
             if (sqlite3_errcode(db_) == SQLITE_OK)
                 reason = "its schema is newer than this Nexus or could not be upgraded";
-            const std::string path = db_path_;
             sqlite3_close(db_);
             db_ = nullptr;
             return utils::Status::error("can't use the database " + path + ": " + reason);
@@ -347,25 +347,32 @@ utils::Status Database::open(MemoryFallback fallback) {
         return {};
     };
 
-    const bool refuse_memory = fallback == MemoryFallback::refuse;
-    if (refuse_memory && db_path_ == ":memory:")
-        return utils::Status::error("can't find the database: HOME and XDG_DATA_HOME are unset or relative");
-
-    if (try_open_path(db_path_)) {
+    persistence_ = {};
+    if (!no_data_dir_ && try_open_path(db_path_)) {
         NEXUS_LOG_DEBUG("Opened database at " + db_path_);
-        return finish_open();
+        return finish_open(db_path_);
     }
-    if (refuse_memory) return utils::Status::error("can't open the database " + db_path_ + ": " + reason);
+
+    utils::Status unusable = utils::Status::error("can't open the database " + db_path_ + ": " + reason);
+    if (no_data_dir_) {
+        unusable = utils::Status::error("can't find the database: HOME and XDG_DATA_HOME are unset or relative");
+    }
+    if (fallback == MemoryFallback::refuse) return unusable;
 
     // Never fall back to cwd or /tmp: a planted DB there could inject exec lines.
-    NEXUS_LOG_WARN("Cannot open database at " + db_path_ + "; using in-memory database");
+    NEXUS_LOG_WARN(unusable.message() + "; using an in-memory database");
     if (try_open_path(":memory:")) {
-        NEXUS_LOG_INFO("Falling back to in-memory database");
-        return finish_open();
+        persistence_ = unusable;
+        return finish_open(":memory:");
     }
 
     NEXUS_LOG_ERROR("Failed to initialize any SQLite database backend.");
     return utils::Status::error("can't open any SQLite database, not even one in memory");
+}
+
+utils::Status Database::persistence() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return persistence_;
 }
 
 void Database::close() {

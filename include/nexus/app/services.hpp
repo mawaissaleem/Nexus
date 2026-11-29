@@ -11,6 +11,7 @@
 #include "nexus/providers/plugin_provider.hpp"
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace nexus::app {
@@ -36,6 +37,11 @@ make_services(core::ConfigManager& config, core::AliasManager& aliases,
 // Asks every plugin to exit and waits one shared `grace` for them, then kills the rest. Call it explicitly on
 // teardown (not from a destructor); safe to call twice.
 void shutdown_services(Services& s, std::chrono::milliseconds grace = std::chrono::milliseconds(500));
+
+// What the GUI tells the user once at start: a config or aliases file it could not use, or a database that fell
+// back to memory. One problem per line, each naming the file; empty when there is nothing to say.
+[[nodiscard]] std::string startup_problems(const core::ConfigManager& config, const core::AliasManager& aliases,
+                                           const index::Database& db);
 
 // What the file indexer needs, read on the calling thread so worker threads never race the Settings dialog.
 [[nodiscard]] index::FileIndexOptions file_index_options(const core::ConfigManager& config);

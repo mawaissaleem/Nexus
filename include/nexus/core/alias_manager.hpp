@@ -30,6 +30,8 @@ public:
     // Each of these returns a Status whose message says why it failed (missing or unwritable file, unknown alias, ...).
     utils::Status load(const std::string& custom_path = "");
     utils::Status save();
+    // Why the constructor could not use its file (malformed or unreadable); ok when it loaded or does not exist yet.
+    [[nodiscard]] const utils::Status& load_status() const noexcept { return load_status_; }
 
     std::vector<AliasEntry> get_aliases() const;
     utils::Status add_alias(const std::string& name, const std::string& target);
@@ -42,6 +44,7 @@ private:
 
     mutable std::mutex mutex_;
     std::string file_path_;
+    utils::Status load_status_;
     std::vector<AliasEntry> aliases_;
 };
 

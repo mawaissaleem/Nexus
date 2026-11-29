@@ -1,6 +1,7 @@
 #include "nexus/app/cli.hpp"
 #include "nexus/core/alias_manager.hpp"
 #include "nexus/core/config_manager.hpp"
+#include "nexus/index/database.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -179,6 +180,22 @@ int main() {
     std::ofstream(data_home / "nexus" / "nexus.db", std::ios::trunc) << std::string(4096, 'x');
     r = run({"history", "clear"}, config, aliases);
     assert(r.rc == 1 && has(r.err, "Failed: ") && has(r.err, "not a database") && r.out.empty());
+
+    // A read-only database file: history clear fails at open and names it, instead of dropping the delete.
+    // Root ignores the permission bits, so the check is skipped there.
+    if (geteuid() != 0) {
+        const fs::path db_file = data_home / "nexus" / "nexus.db";
+        fs::remove(db_file);
+        {
+            nexus::index::Database make(db_file.string());
+            assert(make.open());
+        }
+        fs::permissions(db_file, fs::perms::owner_read);
+        r = run({"history", "clear"}, config, aliases);
+        assert(r.rc == 1 && has(r.err, db_file.string()) && has(r.err, "read-only") && r.out.empty());
+        assert(has(r.err, "nothing was cleared"));
+        fs::permissions(db_file, fs::perms::owner_read | fs::perms::owner_write);
+    }
 
     // An unwritable data dir: history clear must not clear an in-memory stand-in and report success.
     // Root ignores the permission bits, so the check is skipped there.

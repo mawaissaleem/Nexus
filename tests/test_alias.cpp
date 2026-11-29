@@ -413,6 +413,12 @@ int main() {
         assert(!malformed && has(malformed, "bad.json") && has(malformed, ".malformed"));
 
         assert(!manager.load((dir / "aliases.json").string()));  // not written yet; switches the save path back
+
+        // The constructor keeps why its file could not be used, for the GUI to show once at start.
+        assert(manager.load_status());  // its file did not exist yet: the normal first start
+        const AliasManager bad_at_start((dir / "bad.json").string());
+        assert(!bad_at_start.load_status() && has(bad_at_start.load_status(), (dir / "bad.json").string()));
+        assert(has(bad_at_start.load_status(), (dir / "bad.json.malformed").string()));
         const auto empty_target = manager.add_alias("x", "");
         assert(!empty_target && has(empty_target, "name and a target"));
         const auto unknown = manager.remove_alias("no-such-alias");

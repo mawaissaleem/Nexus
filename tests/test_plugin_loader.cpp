@@ -121,7 +121,7 @@ static void test_services_and_shutdown() {
 
     core::ConfigManager config((root / "config.json").string());
     core::AliasManager aliases((root / "aliases.json").string());
-    config.set_provider_enabled("off", false);
+    assert(config.set_provider_enabled("off", false));
     auto s = app::make_services(config, aliases, {base});
     assert(s.plugins.size() == 3);                   // stubborn, off, deaf
     assert(!fs::exists(base / "stubborn" / "pid"));  // lazy: nothing spawned by registration

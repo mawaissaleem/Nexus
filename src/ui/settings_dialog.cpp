@@ -19,6 +19,7 @@
 #include <QEvent>
 #include <QPalette>
 #include <QComboBox>
+#include <QSignalBlocker>
 #include <algorithm>
 
 namespace nexus::ui {
@@ -759,8 +760,14 @@ void SettingsDialog::setup_ui() {
     count_spin->setAccessibleName("Results shown");
     count_spin->setRange(core::ConfigManager::kMinResultCount, core::ConfigManager::kMaxResultCount);
     count_spin->setValue(config_.get_result_count());
-    connect(count_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int n) {
-        config_.set_result_count(n);
+    connect(count_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, count_spin](int n) {
+        const utils::Status saved = config_.set_result_count(n);
+        if (!saved) {
+            warn_failed("Setting Not Saved", saved);
+            const QSignalBlocker block(count_spin);
+            count_spin->setValue(config_.get_result_count());
+            return;
+        }
         emit settings_changed();
     });
     count_row->addWidget(count_label);
@@ -774,8 +781,14 @@ void SettingsDialog::setup_ui() {
     for (const auto& [id, name] : hooks_.providers) {
         auto* box = new ModernCheckBox(QString::fromStdString(name), palette_, search_card);
         box->setChecked(config_.is_provider_enabled(id));
-        connect(box, &QCheckBox::toggled, this, [this, id = id](bool on) {
-            config_.set_provider_enabled(id, on);
+        connect(box, &QCheckBox::toggled, this, [this, box, id = id](bool on) {
+            const utils::Status saved = config_.set_provider_enabled(id, on);
+            if (!saved) {
+                warn_failed("Setting Not Saved", saved);
+                const QSignalBlocker block(box);
+                box->setChecked(config_.is_provider_enabled(id));
+                return;
+            }
             emit settings_changed();
         });
         search_card_layout->addWidget(box);
@@ -970,7 +983,11 @@ void SettingsDialog::on_add_exclusion() {
     auto& cfg = config_;
     auto names = cfg.get_file_exclusions();
     names.push_back(name);
-    cfg.set_file_exclusions(names);
+    const utils::Status saved = cfg.set_file_exclusions(names);
+    if (!saved) {
+        warn_failed("Exclusion Not Saved", saved);
+        return;
+    }
     const auto after = cfg.get_file_exclusions();
     if (std::find(after.begin(), after.end(), name) == after.end()) {
         QMessageBox::warning(this, "Invalid name",
@@ -989,7 +1006,11 @@ void SettingsDialog::on_remove_exclusion() {
     auto& cfg = config_;
     auto names = cfg.get_file_exclusions();
     names.erase(std::remove(names.begin(), names.end(), item->text().toStdString()), names.end());
-    cfg.set_file_exclusions(names);
+    const utils::Status saved = cfg.set_file_exclusions(names);
+    if (!saved) {
+        warn_failed("Exclusion Not Saved", saved);
+        return;
+    }
     reload_exclusions();
     if (hooks_.directories_changed) hooks_.directories_changed();
     emit settings_changed();
@@ -1003,18 +1024,36 @@ void SettingsDialog::on_open_directory() {
 }
 
 void SettingsDialog::on_ctrl_np_toggled(bool checked) {
-    config_.set_ctrl_np_navigation_enabled(checked);
+    const utils::Status saved = config_.set_ctrl_np_navigation_enabled(checked);
+    if (!saved) {
+        warn_failed("Setting Not Saved", saved);
+        const QSignalBlocker block(ctrl_np_checkbox_);
+        ctrl_np_checkbox_->setChecked(config_.is_ctrl_np_navigation_enabled());
+        return;
+    }
     emit settings_changed();
 }
 
 void SettingsDialog::on_theme_changed(int index) {
     const auto mode = static_cast<utils::ThemeMode>(theme_combo_->itemData(index).toInt());
-    config_.set_theme(mode);
+    const utils::Status saved = config_.set_theme(mode);
+    if (!saved) {
+        warn_failed("Setting Not Saved", saved);
+        const QSignalBlocker block(theme_combo_);
+        theme_combo_->setCurrentIndex(theme_combo_->findData(static_cast<int>(config_.get_theme())));
+        return;
+    }
     theme_.set_mode(mode);
 }
 
 void SettingsDialog::on_history_toggled(bool checked) {
-    config_.set_history_enabled(checked);
+    const utils::Status saved = config_.set_history_enabled(checked);
+    if (!saved) {
+        warn_failed("Setting Not Saved", saved);
+        const QSignalBlocker block(history_checkbox_);
+        history_checkbox_->setChecked(config_.is_history_enabled());
+        return;
+    }
     emit settings_changed();
 }
 

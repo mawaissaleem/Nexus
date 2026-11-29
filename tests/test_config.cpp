@@ -39,7 +39,7 @@ int main() {
     assert(config.is_ctrl_np_navigation_enabled() == true);
 
     // Test 2: Disable Ctrl+N/P navigation and verify persistence
-    config.set_ctrl_np_navigation_enabled(false);
+    assert(config.set_ctrl_np_navigation_enabled(false));
     assert(config.is_ctrl_np_navigation_enabled() == false);
 
     // Reload from file to ensure it was written and parsed correctly
@@ -47,7 +47,7 @@ int main() {
     assert(config.is_ctrl_np_navigation_enabled() == false);
 
     // Test 3: Re-enable Ctrl+N/P navigation and verify persistence
-    config.set_ctrl_np_navigation_enabled(true);
+    assert(config.set_ctrl_np_navigation_enabled(true));
     assert(config.is_ctrl_np_navigation_enabled() == true);
 
     assert(config.load(temp_config_file.string()));
@@ -66,7 +66,7 @@ int main() {
     // Test 5: file exclusions default to the built-in list and survive a save/load round trip
     assert(config.get_file_exclusions() == ConfigManager::default_file_exclusions());
     assert(config.get_file_exclusions().size() == 10);
-    config.set_ctrl_np_navigation_enabled(true);  // forces a save
+    assert(config.set_ctrl_np_navigation_enabled(true));  // forces a save
     assert(config.load(temp_config_file.string()));
     assert(config.get_file_exclusions() == ConfigManager::default_file_exclusions());
 
@@ -154,10 +154,10 @@ int main() {
     std::ofstream(temp_config_file) << "{\n  \"global_shortcut\": \"Alt+Space\"\n}\n";
     assert(config.load(temp_config_file.string()));
     assert(config.is_history_enabled());
-    config.set_history_enabled(false);  // saves
+    assert(config.set_history_enabled(false));  // saves
     assert(config.load(temp_config_file.string()));
     assert(!config.is_history_enabled());
-    config.set_history_enabled(true);
+    assert(config.set_history_enabled(true));
     assert(config.load(temp_config_file.string()) && config.is_history_enabled());
     std::ofstream(temp_config_file) << "{\"history_enabled\": false}";
     assert(config.load(temp_config_file.string()) && !config.is_history_enabled());
@@ -168,9 +168,9 @@ int main() {
     using nexus::utils::ThemeMode;
     std::ofstream(temp_config_file) << "{\n  \"global_shortcut\": \"Alt+Space\"\n}\n";
     assert(config.load(temp_config_file.string()) && config.get_theme() == ThemeMode::Dark);
-    config.set_theme(ThemeMode::System);  // saves
+    assert(config.set_theme(ThemeMode::System));  // saves
     assert(config.load(temp_config_file.string()) && config.get_theme() == ThemeMode::System);
-    config.set_theme(ThemeMode::Light);
+    assert(config.set_theme(ThemeMode::Light));
     assert(config.load(temp_config_file.string()) && config.get_theme() == ThemeMode::Light);
     std::ofstream(temp_config_file) << "{\"theme\": \"solarized\"}";  // unknown name -> default
     assert(config.load(temp_config_file.string()) && config.get_theme() == ThemeMode::Dark);
@@ -184,11 +184,11 @@ int main() {
     // Test 17: result_count default, round trip, clamping, invalid values
     std::ofstream(temp_config_file) << "{}";
     assert(config.load(temp_config_file.string()) && config.get_result_count() == 7);
-    config.set_result_count(12);  // saves
+    assert(config.set_result_count(12));  // saves
     assert(config.load(temp_config_file.string()) && config.get_result_count() == 12);
-    config.set_result_count(500);
+    assert(config.set_result_count(500));
     assert(config.get_result_count() == ConfigManager::kMaxResultCount);
-    config.set_result_count(0);
+    assert(config.set_result_count(0));
     assert(config.get_result_count() == ConfigManager::kMinResultCount);
     std::ofstream(temp_config_file) << "{\"result_count\": 99}";
     assert(config.load(temp_config_file.string()) && config.get_result_count() == ConfigManager::kMaxResultCount);
@@ -204,13 +204,13 @@ int main() {
     // Test 18: disabled_providers default, toggle, round trip, wrong types, unknown ids kept
     std::ofstream(temp_config_file) << "{}";
     assert(config.load(temp_config_file.string()) && config.is_provider_enabled("shell"));
-    config.set_provider_enabled("shell", false);  // saves
-    config.set_provider_enabled("shell", false);  // idempotent
-    config.set_provider_enabled("future-plugin", false);
+    assert(config.set_provider_enabled("shell", false));  // saves
+    assert(config.set_provider_enabled("shell", false));  // idempotent
+    assert(config.set_provider_enabled("future-plugin", false));
     assert(config.load(temp_config_file.string()));
     assert(!config.is_provider_enabled("shell") && !config.is_provider_enabled("future-plugin"));
     assert(config.is_provider_enabled("files"));
-    config.set_provider_enabled("shell", true);
+    assert(config.set_provider_enabled("shell", true));
     assert(config.load(temp_config_file.string()) && config.is_provider_enabled("shell"));
     assert(!config.is_provider_enabled("future-plugin"));
     std::ofstream(temp_config_file) << "{\"disabled_providers\": \"files\"}";  // wrong type -> none disabled
@@ -222,11 +222,11 @@ int main() {
     assert(config.load(temp_config_file.string()) && config.is_provider_enabled("files"));
 
     // Test 19: set_file_exclusions saves, drops invalid names and duplicates
-    config.set_file_exclusions({"vendor", "a/b", "vendor", "bad\"q", "tmp"});
+    assert(config.set_file_exclusions({"vendor", "a/b", "vendor", "bad\"q", "tmp"}));
     assert((config.get_file_exclusions() == std::vector<std::string>{"vendor", "tmp"}));
     assert(config.load(temp_config_file.string()));
     assert((config.get_file_exclusions() == std::vector<std::string>{"vendor", "tmp"}));
-    config.set_file_exclusions({});
+    assert(config.set_file_exclusions({}));
     assert(config.load(temp_config_file.string()) && config.get_file_exclusions().empty());
 
     // Test 17: clipboard_retention defaults to 50, is clamped, and survives a save by another setter
@@ -234,7 +234,7 @@ int main() {
     assert(config.load(temp_config_file.string()) && config.get_clipboard_retention() == 50);
     std::ofstream(temp_config_file) << "{\"clipboard_retention\": 5}";
     assert(config.load(temp_config_file.string()) && config.get_clipboard_retention() == 5);
-    config.set_history_enabled(true);  // rewrites the file
+    assert(config.set_history_enabled(true));  // rewrites the file
     assert(config.load(temp_config_file.string()) && config.get_clipboard_retention() == 5);
     std::ofstream(temp_config_file) << "{\"clipboard_retention\": 0}";
     assert(config.load(temp_config_file.string()) && config.get_clipboard_retention() == 1);
@@ -332,6 +332,46 @@ int main() {
         fs::current_path(saved_cwd);
         fs::remove_all(planted_dir);
         fs::remove_all(abs_home);
+    }
+
+    // A setter whose save fails says why and keeps the old value, so Settings can show the stored one.
+    {
+        const fs::path dir = fs::temp_directory_path() / ("nexus_config_unsaved_" + pid);
+        fs::create_directories(dir);
+        ConfigManager unsaved((dir / "missing_dir" / "config.json").string());
+        auto names_file = [](const nexus::utils::Status& s) {
+            return !s && s.message().find("missing_dir") != std::string::npos;
+        };
+        assert(names_file(unsaved.set_theme(nexus::utils::ThemeMode::Light)));
+        CHECK_EQ(unsaved.get_theme() == nexus::utils::ThemeMode::Dark, true);
+        assert(names_file(unsaved.set_history_enabled(false)));
+        CHECK_EQ(unsaved.is_history_enabled(), true);
+        assert(names_file(unsaved.set_ctrl_np_navigation_enabled(false)));
+        CHECK_EQ(unsaved.is_ctrl_np_navigation_enabled(), true);
+        assert(names_file(unsaved.set_result_count(12)));
+        CHECK_EQ(unsaved.get_result_count(), ConfigManager::kDefaultResultCount);
+        assert(names_file(unsaved.set_provider_enabled("shell", false)));
+        CHECK_EQ(unsaved.is_provider_enabled("shell"), true);
+        assert(names_file(unsaved.set_file_exclusions({"vendor"})));
+        assert(unsaved.get_file_exclusions() == ConfigManager::default_file_exclusions());
+        fs::remove_all(dir);
+    }
+
+    // The constructor keeps why its file could not be used, for the GUI to show once at start.
+    {
+        const fs::path dir = fs::temp_directory_path() / ("nexus_config_startup_" + pid);
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        CHECK_EQ(bool(ConfigManager((dir / "absent.json").string()).load_status()), true);  // first start: quiet
+        std::ofstream(dir / "good.json") << "{}";
+        CHECK_EQ(bool(ConfigManager((dir / "good.json").string()).load_status()), true);
+        std::ofstream(dir / "bad.json") << "{ oops";
+        const ConfigManager bad((dir / "bad.json").string());
+        const std::string& message = bad.load_status().message();
+        assert(!bad.load_status());
+        assert(message.find((dir / "bad.json").string()) != std::string::npos);
+        assert(message.find((dir / "bad.json.malformed").string()) != std::string::npos);
+        fs::remove_all(dir);
     }
 
     // Failures say why: the path and the system's reason, or what was wrong with the input.

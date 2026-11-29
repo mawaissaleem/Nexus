@@ -44,6 +44,7 @@ set(TEST_TARGETS
     test_gnome_keybinding
     test_integration
     test_failure
+    test_services
 )
 
 # Each test links the smallest layer it needs (see CMakeLists.txt), so layering is enforced at link time.
@@ -72,6 +73,7 @@ set(TEST_LIBS_test_hotkey_backend nexus_utils)
 set(TEST_LIBS_test_gnome_keybinding nexus_core)
 set(TEST_LIBS_test_integration nexus_app)
 set(TEST_LIBS_test_failure nexus_providers)
+set(TEST_LIBS_test_services nexus_app)
 
 foreach(test_name ${TEST_TARGETS})
     add_executable(${test_name} ${test_name}.cpp)

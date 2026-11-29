@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <algorithm>
+#include <utility>
 
 namespace nexus::core {
 
@@ -34,7 +35,11 @@ AliasType AliasManager::detect_type(std::string_view target) {
 
 AliasManager::AliasManager(const std::string& aliases_path) : file_path_(aliases_path) {
     set_defaults();
-    static_cast<void>(load());  // a missing file means built-in aliases; a malformed one is logged inside load()
+    std::error_code ec;
+    // No file yet is the normal first start (built-in aliases); any other failure means the user's are not in use.
+    const bool missing = !std::filesystem::exists(aliases_path, ec) && !ec;
+    utils::Status loaded = load();
+    if (!missing) load_status_ = std::move(loaded);
 }
 
 std::string AliasManager::resolve_aliases_path() {

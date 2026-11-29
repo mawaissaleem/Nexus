@@ -8,8 +8,11 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <sstream>
 #include <sqlite3.h>
 #include <unistd.h>
+
+static bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
 int main() {
     using namespace nexus::index;
@@ -87,6 +90,8 @@ int main() {
     {
         Database bad((dir / "blocker" / "sub" / "nexus.db").string());
         assert(bad.open());  // in-memory fallback
+        const auto persisted = bad.persistence();
+        assert(!persisted && has(persisted.message(), (dir / "blocker").string()));
     }
     {
         // Refusing the fallback fails instead, naming the path, and leaves the database closed.
@@ -105,6 +110,7 @@ int main() {
     {
         Database h(":memory:");
         assert(h.open());
+        assert(h.persistence());  // memory was asked for, so nothing is degraded
         DesktopEntry e;
         e.id = "keep";
         e.name = "Keep";
@@ -177,6 +183,43 @@ int main() {
         fs::remove_all(d);
     }
 
+    // A read-only file, at the current and at an older schema: open() falls back to memory and says which file and
+    // why, instead of opening it read-only and dropping every write. Root can write anyway, so it is skipped there.
+    if (geteuid() != 0) {
+        const fs::path d = fs::temp_directory_path() / ("nexus_db_readonly_" + std::to_string(getpid()));
+        fs::remove_all(d);
+        fs::create_directories(d);
+        const fs::path current = d / "current.db";
+        const fs::path older = d / "older.db";
+        {
+            Database make(current.string());
+            assert(make.open());
+        }
+        {
+            Database make(older.string());
+            internal::set_database_migrations_for_testing(make, {default_migrations().front()});
+            assert(make.open() && make.schema_version() == 1);
+        }
+        for (const fs::path& file : {current, older}) {
+            fs::permissions(file, fs::perms::owner_read);
+            Database ro(file.string());
+            assert(ro.open());
+            const auto persisted = ro.persistence();
+            assert(!persisted && has(persisted.message(), file.string()) && has(persisted.message(), "read-only"));
+            assert(ro.record_usage("app", "a") && ro.get_usage_count("app") == 1);  // the memory copy works
+
+            // After the fallback the real path is still known, so a later refusal names it and not ":memory:".
+            ro.close();
+            const auto refused = ro.open(Database::MemoryFallback::refuse);
+            assert(!refused && !ro.is_open());
+            assert(has(refused.message(), file.string()) && has(refused.message(), "read-only"));
+        }
+        fs::permissions(current, fs::perms::owner_read | fs::perms::owner_write);
+        Database writable(current.string());
+        assert(writable.open() && writable.persistence());
+        fs::remove_all(d);
+    }
+
     // No usable data dir (unset or relative HOME and XDG_DATA_HOME): in-memory DB, never a file in /tmp or cwd.
     {
         namespace fs = std::filesystem;
@@ -204,10 +247,24 @@ int main() {
         setenv("HOME", abs_home.c_str(), 1);
         CHECK_EQ(Database::default_db_path(), (abs_home / ".local" / "share" / "nexus" / "nexus.db").string());
 
-        // The launcher and CLI still get a working database.
+        // A caller that refuses memory gets no "using an in-memory database" warning, only its error.
         setenv("HOME", ".", 1);
+        std::ostringstream log;
+        std::streambuf* const saved_err = std::cerr.rdbuf(log.rdbuf());
+        Database refusing;
+        const auto refused = refusing.open(Database::MemoryFallback::refuse);
+        std::cerr.rdbuf(saved_err);
+        assert(!refused && has(refused.message(), "HOME and XDG_DATA_HOME"));
+        assert(!has(log.str(), "in-memory"));
+
+        // The launcher and CLI still get a working database, and both the log and persistence() say why.
+        log.str("");
+        std::cerr.rdbuf(log.rdbuf());
         Database mem;
-        assert(mem.open());
+        const auto mem_opened = mem.open();
+        std::cerr.rdbuf(saved_err);
+        assert(mem_opened && has(log.str(), "in-memory"));
+        assert(!mem.persistence() && has(mem.persistence().message(), "HOME and XDG_DATA_HOME"));
         DesktopEntry e;
         e.id = "mem";
         e.name = "Mem";

@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <charconv>
+#include <utility>
 
 namespace nexus::core {
 
@@ -23,7 +24,23 @@ bool valid_exclusion(const std::string& name) {
 
 ConfigManager::ConfigManager(const std::string& config_path) : config_file_path_(config_path) {
     set_defaults();
-    static_cast<void>(load());  // a missing file means defaults; a malformed one is logged inside load()
+    std::error_code ec;
+    // No file yet is the normal first start; any other failure means the user's settings are not in use.
+    const bool missing = !std::filesystem::exists(config_path, ec) && !ec;
+    utils::Status loaded = load();
+    if (!missing) load_status_ = std::move(loaded);
+}
+
+template <typename T> utils::Status ConfigManager::set_and_save(T& field, T value) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    T previous = std::exchange(field, std::move(value));
+    lock.unlock();
+    utils::Status saved = save();
+    if (!saved) {
+        lock.lock();
+        field = std::move(previous);
+    }
+    return saved;
 }
 
 std::string ConfigManager::resolve_config_path() {
@@ -276,18 +293,14 @@ std::vector<std::string> ConfigManager::get_file_exclusions() const {
     return file_exclusions_;
 }
 
-void ConfigManager::set_file_exclusions(const std::vector<std::string>& names) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        file_exclusions_.clear();
-        for (const auto& n : names) {
-            if (valid_exclusion(n) &&
-                std::find(file_exclusions_.begin(), file_exclusions_.end(), n) == file_exclusions_.end()) {
-                file_exclusions_.push_back(n);
-            }
+utils::Status ConfigManager::set_file_exclusions(const std::vector<std::string>& names) {
+    std::vector<std::string> kept;
+    for (const auto& n : names) {
+        if (valid_exclusion(n) && std::find(kept.begin(), kept.end(), n) == kept.end()) {
+            kept.push_back(n);
         }
     }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
+    return set_and_save(file_exclusions_, std::move(kept));
 }
 
 int ConfigManager::get_result_count() const {
@@ -300,12 +313,8 @@ int ConfigManager::get_clipboard_retention() const {
     return clipboard_retention_;
 }
 
-void ConfigManager::set_result_count(int count) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        result_count_ = std::clamp(count, kMinResultCount, kMaxResultCount);
-    }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
+utils::Status ConfigManager::set_result_count(int count) {
+    return set_and_save(result_count_, std::clamp(count, kMinResultCount, kMaxResultCount));
 }
 
 bool ConfigManager::is_provider_enabled(const std::string& provider_id) const {
@@ -313,14 +322,16 @@ bool ConfigManager::is_provider_enabled(const std::string& provider_id) const {
     return std::find(disabled_providers_.begin(), disabled_providers_.end(), provider_id) == disabled_providers_.end();
 }
 
-void ConfigManager::set_provider_enabled(const std::string& provider_id, bool enabled) {
+utils::Status ConfigManager::set_provider_enabled(const std::string& provider_id, bool enabled) {
+    std::vector<std::string> disabled;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        const auto it = std::find(disabled_providers_.begin(), disabled_providers_.end(), provider_id);
-        if (enabled && it != disabled_providers_.end()) disabled_providers_.erase(it);
-        if (!enabled && it == disabled_providers_.end()) disabled_providers_.push_back(provider_id);
+        disabled = disabled_providers_;
     }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
+    const auto it = std::find(disabled.begin(), disabled.end(), provider_id);
+    if (enabled && it != disabled.end()) disabled.erase(it);
+    if (!enabled && it == disabled.end()) disabled.push_back(provider_id);
+    return set_and_save(disabled_providers_, std::move(disabled));
 }
 
 bool ConfigManager::is_ctrl_np_navigation_enabled() const {
@@ -328,12 +339,8 @@ bool ConfigManager::is_ctrl_np_navigation_enabled() const {
     return enable_ctrl_np_navigation_;
 }
 
-void ConfigManager::set_ctrl_np_navigation_enabled(bool enabled) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        enable_ctrl_np_navigation_ = enabled;
-    }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
+utils::Status ConfigManager::set_ctrl_np_navigation_enabled(bool enabled) {
+    return set_and_save(enable_ctrl_np_navigation_, enabled);
 }
 
 bool ConfigManager::is_history_enabled() const {
@@ -341,26 +348,14 @@ bool ConfigManager::is_history_enabled() const {
     return history_enabled_;
 }
 
-void ConfigManager::set_history_enabled(bool enabled) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        history_enabled_ = enabled;
-    }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
-}
+utils::Status ConfigManager::set_history_enabled(bool enabled) { return set_and_save(history_enabled_, enabled); }
 
 utils::ThemeMode ConfigManager::get_theme() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return theme_;
 }
 
-void ConfigManager::set_theme(utils::ThemeMode mode) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        theme_ = mode;
-    }
-    static_cast<void>(save());  // these setters can't report; save() logs the failure
-}
+utils::Status ConfigManager::set_theme(utils::ThemeMode mode) { return set_and_save(theme_, mode); }
 
 std::string ConfigManager::get_shortcut() const {
     std::lock_guard<std::mutex> lock(mutex_);

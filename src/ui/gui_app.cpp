@@ -98,6 +98,7 @@ public:
         setup_ipc();
         setup_shortcut();
         setup_tray();
+        report_startup_problems();
     }
 
     int run(bool start_with_settings) {
@@ -251,6 +252,20 @@ private:
             NEXUS_LOG_WARN(hint.toStdString());
             if (tray_available) tray_icon_.showMessage("Nexus", hint, QSystemTrayIcon::Warning, 10000);
         }
+    }
+
+    // Once per start: settings, aliases or history that fell back to defaults or memory would otherwise only be logged.
+    void report_startup_problems() {
+        const QString text = QString::fromStdString(app::startup_problems(config_, aliases_, *services_.db));
+        if (text.isEmpty()) return;
+        if (QSystemTrayIcon::isSystemTrayAvailable()) {
+            tray_icon_.showMessage("Nexus", text, QSystemTrayIcon::Warning, 15000);
+            return;
+        }
+        // No tray (common on GNOME): a box that doesn't block startup.
+        auto* box = new QMessageBox(QMessageBox::Warning, "Nexus", text);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->show();
     }
 
     // One index build at a time (UI-thread state): a request during a build is remembered and run once it finishes,

@@ -1,4 +1,5 @@
 // Settings dialog: applying a shortcut shows the reason the application gave, and a success shows nothing.
+// A change that can't be saved shows why, and the control goes back to the stored value.
 // Offscreen Qt, temp config files, and a fake apply hook, so nothing is saved for real and no key is grabbed.
 #include "nexus/core/alias_manager.hpp"
 #include "nexus/core/config_manager.hpp"
@@ -6,15 +7,36 @@
 #include "nexus/ui/theme.hpp"
 #include "check.hpp"
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTimer>
 #include <cassert>
 #include <filesystem>
+#include <functional>
 #include <unistd.h>
 
 using namespace nexus;
 namespace fs = std::filesystem;
+
+// The dialog's widgets by their accessible name, or by their label for check boxes and buttons.
+template <typename Widget> static Widget* find_named(QWidget& parent, const QString& name) {
+    for (auto* w : parent.findChildren<Widget*>()) {
+        if (w->accessibleName() == name) return w;
+    }
+    return nullptr;
+}
+
+template <typename Button> static Button* find_labelled(QWidget& parent, const QString& text) {
+    for (auto* b : parent.findChildren<Button*>()) {
+        if (b->text() == text) return b;
+    }
+    return nullptr;
+}
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
@@ -63,6 +85,66 @@ int main(int argc, char** argv) {
     apply->click();
     assert(shown.isEmpty());
     CHECK_EQ(changed, 1);
+    QApplication::processEvents();  // the unused reader above runs now, not inside the next warning
+
+    // Saves fail here: the config file's directory does not exist.
+    core::ConfigManager unsaved((dir / "missing_dir" / "config.json").string());
+    ui::SettingsHooks unsaved_hooks;
+    unsaved_hooks.providers = {{"shell", "Shell commands"}};
+    int rebuilds = 0;
+    unsaved_hooks.directories_changed = [&] { ++rebuilds; };
+    ui::SettingsDialog stuck(unsaved, aliases, theme, std::move(unsaved_hooks));
+    int stuck_changed = 0;
+    QObject::connect(&stuck, &ui::SettingsDialog::settings_changed, [&] { ++stuck_changed; });
+    auto expect_not_saved = [&](const std::function<void()>& change) {
+        shown.clear();
+        read_warning();
+        change();
+        assert(shown.contains("missing_dir"));
+    };
+
+    auto* history = find_labelled<QCheckBox>(stuck, "Record usage and query history (used to rank results)");
+    assert(history && history->isChecked());
+    expect_not_saved([&] { history->setChecked(false); });
+    assert(history->isChecked() && unsaved.is_history_enabled());
+
+    auto* ctrl_np = find_labelled<QCheckBox>(stuck, "Enable Ctrl+N / Ctrl+P navigation for search results");
+    assert(ctrl_np && ctrl_np->isChecked());
+    expect_not_saved([&] { ctrl_np->setChecked(false); });
+    assert(ctrl_np->isChecked() && unsaved.is_ctrl_np_navigation_enabled());
+
+    auto* shell = find_labelled<QCheckBox>(stuck, "Shell commands");
+    assert(shell && shell->isChecked());
+    expect_not_saved([&] { shell->setChecked(false); });
+    assert(shell->isChecked() && unsaved.is_provider_enabled("shell"));
+
+    auto* theme_box = find_named<QComboBox>(stuck, "Theme");
+    assert(theme_box);
+    const int light = theme_box->findData(static_cast<int>(utils::ThemeMode::Light));
+    expect_not_saved([&] { theme_box->setCurrentIndex(light); });
+    CHECK_EQ(theme_box->currentData().toInt(), static_cast<int>(utils::ThemeMode::Dark));
+    assert(theme.mode() == utils::ThemeMode::Dark);  // the palette was not switched either
+
+    auto* count = find_named<QSpinBox>(stuck, "Results shown");
+    assert(count);
+    expect_not_saved([&] { count->setValue(12); });
+    CHECK_EQ(count->value(), core::ConfigManager::kDefaultResultCount);
+
+    auto* excluded = find_named<QListWidget>(stuck, "Excluded names");
+    auto* exclude_edit = find_named<QLineEdit>(stuck, "Name to exclude");
+    auto* exclude_add = find_named<QPushButton>(stuck, "Add excluded name");
+    auto* exclude_remove = find_named<QPushButton>(stuck, "Remove selected excluded name");
+    assert(excluded && exclude_edit && exclude_add && exclude_remove);
+    const int stored_count = excluded->count();
+    exclude_edit->setText("vendor");
+    expect_not_saved([&] { exclude_add->click(); });
+    CHECK_EQ(excluded->count(), stored_count);
+    CHECK_EQ(exclude_edit->text().toStdString(), std::string("vendor"));  // kept, so the user can try again
+    excluded->setCurrentRow(0);
+    expect_not_saved([&] { exclude_remove->click(); });
+    CHECK_EQ(excluded->count(), stored_count);
+    CHECK_EQ(rebuilds, 0);
+    CHECK_EQ(stuck_changed, 0);
 
     fs::remove_all(dir);
     return 0;
