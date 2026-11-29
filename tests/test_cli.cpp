@@ -180,6 +180,29 @@ int main() {
     r = run({"history", "clear"}, config, aliases);
     assert(r.rc == 1 && has(r.err, "Failed: ") && has(r.err, "not a database") && r.out.empty());
 
+    // An unwritable data dir: history clear must not clear an in-memory stand-in and report success.
+    // Root ignores the permission bits, so the check is skipped there.
+    const fs::path locked_data = root / "locked";
+    fs::create_directories(locked_data);
+    fs::permissions(locked_data, fs::perms::owner_read | fs::perms::owner_exec);
+    setenv("XDG_DATA_HOME", locked_data.c_str(), 1);
+    if (geteuid() != 0) {
+        r = run({"history", "clear"}, config, aliases);
+        assert(r.rc == 1 && has(r.err, "Failed: ") && has(r.err, locked_data.string()) && r.out.empty());
+        assert(has(r.err, "nothing was cleared") && !fs::exists(locked_data / "nexus"));
+    }
+    fs::permissions(locked_data, fs::perms::owner_all);
+
+    // No data dir at all: same refusal instead of clearing a throwaway database.
+    const char* old_home = std::getenv("HOME");
+    const std::string saved_home = old_home ? old_home : "";
+    unsetenv("HOME");
+    unsetenv("XDG_DATA_HOME");
+    r = run({"history", "clear"}, config, aliases);
+    assert(r.rc == 1 && has(r.err, "Failed: ") && has(r.err, "nothing was cleared") && r.out.empty());
+    if (old_home) setenv("HOME", saved_home.c_str(), 1);
+    setenv("XDG_DATA_HOME", data_home.c_str(), 1);
+
     fs::remove_all(root);
     return 0;
 }

@@ -130,11 +130,11 @@ int run_history(const Args& args, std::ostream& out, std::ostream& err,
         out << "Usage: nexus history clear\n";
         return 0;
     }
-    // Database only: no application scan, no providers.
+    // Database only: no application scan, no providers. Clearing an in-memory copy would leave the real history.
     index::Database db;
-    const utils::Status opened = db.open();
+    const utils::Status opened = db.open(index::Database::MemoryFallback::refuse);
     if (!opened) {
-        err << "Failed: " << opened.message() << '\n';
+        err << "Failed: " << opened.message() << "; nothing was cleared\n";
         return 1;
     }
     index::Database::ClearedHistory cleared;

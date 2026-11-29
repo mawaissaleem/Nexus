@@ -22,8 +22,10 @@ public:
     ~Database();
 
     // The Status says why the database could not be used (corrupt file, schema newer than this build, ...).
-    // An unwritable location is not an error: the database falls back to memory and says so in the log.
-    utils::Status open();
+    // By default an unwritable location is not an error: the database falls back to memory and says so in the log.
+    // Callers that change the data on disk refuse that fallback, so they never report work done on a throwaway copy.
+    enum class MemoryFallback { allow, refuse };
+    utils::Status open(MemoryFallback fallback = MemoryFallback::allow);
     void close();
     [[nodiscard]] bool is_open() const noexcept { return db_ != nullptr; }
 

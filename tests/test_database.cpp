@@ -88,6 +88,13 @@ int main() {
         Database bad((dir / "blocker" / "sub" / "nexus.db").string());
         assert(bad.open());  // in-memory fallback
     }
+    {
+        // Refusing the fallback fails instead, naming the path, and leaves the database closed.
+        Database strict((dir / "blocker" / "sub" / "nexus.db").string());
+        const auto opened = strict.open(Database::MemoryFallback::refuse);
+        assert(!opened && !strict.is_open());
+        assert(opened.message().find((dir / "blocker").string()) != std::string::npos);
+    }
     assert(!fs::exists(dir / ".nexus.db"));
     assert(fs::exists("/tmp/nexus.db", ec) == tmp_existed);
     if (tmp_existed) assert(fs::last_write_time("/tmp/nexus.db", ec) == tmp_mtime);

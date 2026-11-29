@@ -300,17 +300,21 @@ void set_database_migrations_for_testing(Database& db, std::vector<Migration> mi
 }
 }  // namespace internal
 
-utils::Status Database::open() {
+utils::Status Database::open(MemoryFallback fallback) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_) return {};
 
-    auto try_open_path = [this](const std::string& path) -> bool {
+    std::string reason;  // why try_open_path failed, for callers that refuse the memory fallback
+    auto try_open_path = [this, &reason](const std::string& path) -> bool {
         if (path != ":memory:") {
             std::filesystem::path p(path);
             if (p.has_parent_path()) {
                 std::error_code ec;
                 std::filesystem::create_directories(p.parent_path(), ec);
-                if (ec) return false;
+                if (ec) {
+                    reason = ec.message();
+                    return false;
+                }
             }
         }
         int rc = sqlite3_open(path.c_str(), &db_);
@@ -319,7 +323,9 @@ utils::Status Database::open() {
             db_path_ = path;
             return true;
         }
+        reason = "out of memory";
         if (db_) {
+            reason = sqlite3_errmsg(db_);
             sqlite3_close(db_);
             db_ = nullptr;
         }
@@ -341,10 +347,15 @@ utils::Status Database::open() {
         return {};
     };
 
+    const bool refuse_memory = fallback == MemoryFallback::refuse;
+    if (refuse_memory && db_path_ == ":memory:")
+        return utils::Status::error("can't find the database: HOME and XDG_DATA_HOME are unset or relative");
+
     if (try_open_path(db_path_)) {
         NEXUS_LOG_DEBUG("Opened database at " + db_path_);
         return finish_open();
     }
+    if (refuse_memory) return utils::Status::error("can't open the database " + db_path_ + ": " + reason);
 
     // Never fall back to cwd or /tmp: a planted DB there could inject exec lines.
     NEXUS_LOG_WARN("Cannot open database at " + db_path_ + "; using in-memory database");
