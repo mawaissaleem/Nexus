@@ -4,7 +4,7 @@ A fast, keyboard-first productivity launcher for Linux.
 
 Press `Alt + Space`, type, press Enter. Nexus finds applications, evaluates expressions, opens files and folders, runs shell commands, and resolves your own aliases — from one window, without touching the mouse.
 
-> **Version 0.9.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
+> **Version 0.10.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
 
 ![Nexus launcher](docs/media/demo.gif)
 
@@ -78,9 +78,8 @@ Esc             Close
 ## Known issues
 
 - **Wayland hotkey without the portal.** On Wayland desktops that have neither the `GlobalShortcuts` portal nor GNOME, bind `nexus --toggle` yourself in the compositor's settings. See [Wayland](#wayland).
+- **GNOME shortcut after a change.** On GNOME without the portal, changing the shortcut in Settings does not update the GNOME custom shortcut. Click **Set up GNOME shortcut** again after changing it.
 - **AppImage.** Your own `QT_QPA_PLATFORMTHEME` is not passed on to launched programs. Python 3 is not bundled; the web and system plugins need `python3` on the system.
-- **Settings and config.** Settings toggles and excluded names do not report a failed save, and a broken config file is only logged (Nexus starts with defaults and keeps the original).
-- **Fonts.** A change of the desktop font while Nexus runs needs a restart. At very large fonts the launcher can be wider than a small screen.
 
 
 ## Requirements
@@ -261,7 +260,8 @@ Everything stays on your machine. Nexus makes no network requests and requires n
 
 ```
 ~/.local/share/nexus/nexus.db     Application and file indexes, usage events, query history
-~/.config/nexus/config.json       Search directories, file exclusions, result count, disabled providers, aliases, shortcut, theme, navigation settings
+~/.config/nexus/config.json       Search directories, file exclusions, result count, disabled providers, shortcut, theme, navigation settings
+~/.config/nexus/aliases.json      Aliases
 ```
 
 The database and config file honour `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. Plugins are read from `~/.local/share/nexus/plugins/` (or `$XDG_DATA_HOME/nexus/plugins/`) and the `nexus/plugins/` directory of each `XDG_DATA_DIRS` entry. Everything below can be set in Settings or edited in `config.json`; changes apply immediately.
@@ -271,7 +271,7 @@ The database and config file honour `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. Plugi
 - **Search sources.** Switch them off in Settings > Search, or list their ids (`alias`, `applications`, `files`, `calculator`, `units`, `url`, `shell`, `clipboard`, and plugin ids such as `web` and `system`) in `"disabled_providers"`.
 - **Clipboard history.** Kept in memory only, never written to disk, and gone when Nexus quits. `"clipboard_retention"` sets how many entries it keeps (default 50, edited in `config.json` only). It stops recording when history is off, and it skips copies that a password manager marks as secret.
 - **Theme.** `"theme"`: `"dark"` (default), `"light"` or `"system"` (Settings > Navigation). `system` follows the desktop on Qt 6.5+, or when a Qt platform theme such as qgnomeplatform or qt5ct reports the desktop palette; on a stock GNOME session with Qt 5 it stays light. An unknown value falls back to dark.
-- **Broken config files.** If `config.json` or `aliases.json` can't be read, Nexus copies it to `<file>.malformed` and starts with defaults, so nothing is silently lost.
+- **Broken config files.** If `config.json` or `aliases.json` can't be read, Nexus copies it to `<file>.malformed` and starts with defaults; an `aliases.json` with only some unreadable entries is copied the same way and its readable aliases are kept. Either way the problem is shown at start, so nothing is silently lost.
 
 Deleting `nexus.db` also works: it is rebuilt on the next launch, and schema upgrades between versions are applied automatically.
 
@@ -323,7 +323,7 @@ cmake --build build-debug -j$(nproc)
 ctest --test-dir build-debug --output-on-failure
 ```
 
-The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, query parsing, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the Settings dialog's error messages, the command line, single-instance messaging, accessibility of the launcher, result rows and Settings (screen-reader names, focus, sizing at large fonts, run offscreen), and a check that each layer includes only the layers it may depend on and no Qt outside the UI. Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
+The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, which shortcut backend a session gets, the startup problem message, query parsing, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the Settings dialog's error messages, the command line, single-instance messaging, accessibility of the launcher, result rows and Settings (screen-reader names, focus, sizing at large fonts, run offscreen), and a check that each layer includes only the layers it may depend on and no Qt outside the UI (with a fixture for each way it can be broken). Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
 
 Every test has one label. Run a group with `ctest --test-dir build-debug -L <label>`:
 
@@ -375,6 +375,7 @@ The specification targets under 50 ms per query and under 20 ms for cached queri
 | ~~0.7.0~~ | **Shipped.** Wayland hotkey through the `GlobalShortcuts` portal (for example KDE Plasma 5.27+ and GNOME 48+) or a one-click GNOME custom shortcut in Settings, sturdier destructive-command check |
 | ~~0.8.0~~ | **Shipped.** `.deb` and AppImage packages, integration, failure and performance test suites, config and data never read from the current directory or `/tmp`, per-user single-instance socket |
 | ~~0.9.0~~ | **Shipped.** Errors that say why (CLI, tray, Settings), screen-reader names, desktop font size and focus rings, pinned AppImage runtime |
+| ~~0.10.0~~ | **Shipped.** Saves that can't half-write or silently fail, problems at start reported in one message, no default `nexus` alias, wider dangerous-command check, launcher capped to the screen and live font changes |
 | 1.0.0 | Stable plugin API, security review |
 
 The file index, schema migrations and benchmarks were first planned for

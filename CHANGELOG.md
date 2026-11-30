@@ -8,6 +8,87 @@ version is `0`, expect breaking changes between minor versions.
 
 ---
 
+## [0.10.0] — YYYY-MM-DD
+
+Nexus now tells you when it can't save or read its files, and no longer
+loses your aliases or settings when something goes wrong.
+
+### Changed
+
+- The built-in `nexus` alias is gone. It pointed at whatever folder Nexus
+  was started from, so it was different on every start. If you ever added or
+  removed an alias, your `aliases.json` already holds a `nexus` alias pointing
+  at the folder Nexus was started from that time, and it stays until you
+  remove it. Otherwise it is gone.
+- `nexus alias add o code "My Dir"` now keeps the quotes around a word with
+  spaces, so `My Dir` stays one argument. It gives the same alias as
+  `nexus alias add o 'code "My Dir"'`.
+- Settings (`config.json`) and aliases (`aliases.json`) are written to a
+  temporary file and then renamed, so a crash or a full disk can't leave half
+  a file.
+- A setting or alias change that can't be saved is undone in memory, so what
+  you see matches the file. Settings toggles, the result count, the theme and
+  excluded names now show a "Setting Not Saved" or "Exclusion Not Saved"
+  message with the reason.
+- Problems at start are shown instead of only logged: a config or aliases
+  file that was set aside, and a history database that is read-only or can't
+  be opened (history is then kept in memory only and not saved). With a tray
+  icon they share one balloon with the Wayland shortcut hint; without one,
+  which is common on GNOME, they come in a message box.
+- The launcher is never wider than the screen, even at very large fonts.
+  Settings sizes its minimum from its content.
+- A change of the desktop font now applies to the open launcher and Settings
+  without a restart.
+- The dangerous-command prompt now sees through more options of `sudo`,
+  `doas`, `env`, `time` and `xargs` (for example `sudo -R /mnt rm -rf /`,
+  `time -o out.txt rm -rf /`, `env -S 'rm -rf /'` and shortened options like
+  `sudo --us bob rm -rf /`), and through wrappers given by full path such as
+  `/usr/bin/sudo rm -rf /`.
+- On a Wayland desktop with neither the `GlobalShortcuts` portal nor GNOME,
+  applying a shortcut in Settings now says "saved <key>, but can't grab it:
+  global shortcuts don't work here". Before, it reported success for a key
+  that could never fire.
+
+### Fixed
+
+- An aliases file with entries Nexus can't read is no longer overwritten on
+  the next save. It is copied to `aliases.json.malformed`, the readable
+  entries are used, and the problem is reported at start.
+- A saved empty alias list stays empty. Before, the built-in aliases came
+  back on the next start.
+- A read-only history database used to drop every write without a message. It
+  is now detected and reported at start.
+- A desktop entry that runs in a terminal with a first word that is not a
+  program (a missing file or a name that is not on `PATH`) is refused with a
+  message, instead of being passed on to the terminal, which can hand it to a
+  shell.
+- Programs a plugin started are stopped with the plugin, also when you quit
+  Nexus. They used to be left running.
+- On GNOME and with the desktop portal, Nexus no longer starts an X11 key
+  listener that could never fire.
+- A rare race in the search engine, where a source finishing at the same
+  moment another was queued could miscount the sources still running.
+- Building with Clang and libstdc++ 14 no longer fails.
+
+### Internal
+
+- CI now also runs the tests under AddressSanitizer, UBSan and ThreadSanitizer,
+  and the check that layers only include what they may now rejects unknown
+  directories and relative or angle-bracket includes.
+- The log warning for a slow source now says its time budget includes the
+  time it waited in the queue.
+
+### Known issues
+
+- Wayland desktops that have neither the `GlobalShortcuts` portal nor GNOME
+  still need you to bind `nexus --toggle` yourself. Nexus says so at start.
+- On GNOME without the portal, changing the shortcut in Settings does not
+  update the GNOME custom shortcut. Click **Set up GNOME shortcut** again
+  after changing it.
+- AppImage: your own `QT_QPA_PLATFORMTHEME` is not passed on to launched
+  programs, and Python 3 is not bundled; the web and system plugins need
+  `python3` on the system.
+
 ## [0.9.0] — 2026-11-29
 
 Errors now say why they happened, and the launcher and Settings work with
@@ -646,6 +727,7 @@ Documented here deliberately rather than discovered by the next person.
 | Dependencies | Qt (`Core`, `Gui`, `Widgets`, `Network`), SQLite3, libX11 |
 | Desktop environments tested | Whatever the maintainer runs daily (X11-based). Not yet verified across GNOME, KDE, and XFCE independently |
 
+[0.10.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.8.0
 [0.7.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.7.0
