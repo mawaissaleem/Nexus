@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <memory>
 
+class QScreen;
+
 namespace nexus::ui {
 
 class LauncherWindow : public QWidget {
@@ -53,6 +55,7 @@ private:
     void update_results(const std::vector<core::SearchResult>& results);
     void update_footer_hint();
     void fit_width();
+    static QScreen* target_screen();
     void run_result(core::SearchResult res);  // by value: must outlive current_results_ changes
     void select_next_result();
     void select_prev_result();

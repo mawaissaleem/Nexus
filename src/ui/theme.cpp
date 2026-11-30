@@ -140,6 +140,10 @@ bool ThemeController::eventFilter(QObject* watched, QEvent* event) {
     if (watched == qApp && event->type() == QEvent::ApplicationPaletteChange && mode_ == utils::ThemeMode::System) {
         refresh();
     }
+    // Style sheets bake in the font size, so open windows re-apply them (same slots as a palette change).
+    if (watched == qApp && event->type() == QEvent::ApplicationFontChange) {
+        emit palette_changed();
+    }
     return QObject::eventFilter(watched, event);
 }
 

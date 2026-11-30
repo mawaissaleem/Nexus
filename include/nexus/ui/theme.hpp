@@ -48,6 +48,7 @@ public:
     [[nodiscard]] static bool system_is_dark();
 
 signals:
+    // Also fires on an application font change: style sheets bake in the font size.
     void palette_changed();
 
 protected:

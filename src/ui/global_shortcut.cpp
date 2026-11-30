@@ -36,6 +36,8 @@ GlobalShortcutManager::GlobalShortcutManager(QObject* parent) : QObject(parent),
 GlobalShortcutManager::~GlobalShortcutManager() { stop(); }
 
 bool GlobalShortcutManager::start() {
+    // Portal, GNOME and compositor backends deliver the key elsewhere; an X11 grab there never fires.
+    if (backend_ != utils::HotkeyBackend::X11Grab) return false;
     if (running_.load()) return true;
     if (listener_thread_.joinable()) listener_thread_.join();  // listener exited on its own (grab failed)
 
@@ -86,6 +88,8 @@ bool GlobalShortcutManager::apply_shortcut(const std::string& shortcut) {
     if (backend_ == utils::HotkeyBackend::Portal) return apply_portal_shortcut(shortcut);
     stop();
     shortcut_ = shortcut;
+    // GNOME binds the key through its own custom keybinding (the Settings button); there is nothing to grab here.
+    if (backend_ == utils::HotkeyBackend::GnomeCustom) return true;
     return start();
 }
 

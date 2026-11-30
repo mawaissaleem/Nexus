@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QMimeData>
 #include <QIcon>
 #include <QLocalServer>
@@ -211,7 +212,14 @@ private:
             QMessageBox::warning(nullptr, "Nexus global shortcut", msg + "\nChoose another one in Settings.");
         });
         QObject::connect(&shortcut_mgr_, &GlobalShortcutManager::compositor_decides, [this](const QString& msg) {
-            tray_icon_.showMessage("Nexus", msg, QSystemTrayIcon::Information, 8000);
+            QString text = msg;
+            auto icon = QSystemTrayIcon::Information;
+            // Merged-in startup problems are warnings, so the balloon keeps their icon.
+            if (startup_balloon_unread()) {
+                text = startup_balloon_text_ + "\n\n" + msg;
+                icon = QSystemTrayIcon::Warning;
+            }
+            tray_icon_.showMessage("Nexus", text, icon, 8000);
         });
         shortcut_mgr_.apply_shortcut(config_.get_shortcut());
     }
@@ -254,6 +262,11 @@ private:
         return "";
     }
 
+    // A later balloon replaces the startup one; while that is still on screen, the new one carries both.
+    bool startup_balloon_unread() const {
+        return startup_balloon_age_.isValid() && startup_balloon_age_.elapsed() < kStartupBalloonMs;
+    }
+
     // Once per start: settings, aliases or history that fell back to defaults or memory would otherwise only be logged.
     void report_startup_problems() {
         const bool tray = QSystemTrayIcon::isSystemTrayAvailable();
@@ -265,7 +278,9 @@ private:
         if (problems.empty()) return;
         const QString text = QString::fromStdString(problems);
         if (tray) {
-            tray_icon_.showMessage("Nexus", text, QSystemTrayIcon::Warning, 15000);
+            startup_balloon_text_ = text;
+            startup_balloon_age_.start();
+            tray_icon_.showMessage("Nexus", text, QSystemTrayIcon::Warning, kStartupBalloonMs);
             return;
         }
         // No tray (common on GNOME): a box that doesn't block startup.
@@ -314,6 +329,9 @@ private:
     core::AliasManager& aliases_;
     app::Services services_;
     std::atomic<bool> quitting_{false};
+    static constexpr int kStartupBalloonMs = 15000;
+    QString startup_balloon_text_;
+    QElapsedTimer startup_balloon_age_;
     bool rebuilding_ = true;  // the startup build counts: until it lands, requests are queued
     bool rebuild_requested_ = false;
     index::FileWatcher file_watcher_;

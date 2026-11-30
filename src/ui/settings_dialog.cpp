@@ -270,7 +270,6 @@ SettingsDialog::SettingsDialog(core::ConfigManager& config, core::AliasManager& 
     : QDialog(parent), theme_(theme), hooks_(std::move(hooks)), palette_(theme.palette()), config_(config),
       aliases_(aliases) {
     setWindowTitle("Nexus Settings & Configuration");
-    setMinimumSize(540, 400);
 
     apply_theme();
     setup_ui();

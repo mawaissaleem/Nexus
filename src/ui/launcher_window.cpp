@@ -226,20 +226,27 @@ void LauncherWindow::fit_width() {
     // Design width at normal fonts; larger desktop fonts widen the window so the footer is not clipped.
     constexpr int kDesignWidth = 680;
     ensurePolished();
-    setFixedWidth(std::max(kDesignWidth, minimumSizeHint().width()));
+    const int wanted = std::max(kDesignWidth, minimumSizeHint().width());
+    // Wider than the screen would push the window off its left edge; a clipped footer is the lesser harm.
+    const QScreen* screen = target_screen();
+    const int available = screen ? screen->availableGeometry().width() : wanted;
+    setFixedWidth(std::min(wanted, available));
+}
+
+QScreen* LauncherWindow::target_screen() {
+    // The screen under the cursor is where the user is working.
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    return screen ? screen : QGuiApplication::primaryScreen();
 }
 
 void LauncherWindow::center_on_screen() {
-    // Detect screen under cursor (where user is currently working)
-    QPoint cursor_pos = QCursor::pos();
-    QScreen* screen = QGuiApplication::screenAt(cursor_pos);
-    if (!screen) {
-        screen = QGuiApplication::primaryScreen();
-    }
+    QScreen* screen = target_screen();
     if (!screen) return;
 
+    // Width is re-fitted for this screen: it may differ from the one used at construction.
+    fit_width();
     QRect geom = screen->geometry();
-    int x = geom.x() + (geom.width() - width()) / 2;
+    const int x = geom.x() + (geom.width() - width()) / 2;
     int y = geom.y() + (geom.height() / 4);  // Position in upper third of active monitor
 
     // Update screen and geometry
@@ -313,7 +320,7 @@ void LauncherWindow::on_search_results(const std::vector<core::SearchResult>& re
     if (settings_words.contains(lower)) {
         core::SearchResult settings_res;
         settings_res.title = "Nexus Settings";
-        settings_res.subtitle = "Manage web links, aliases, and search directories";
+        settings_res.subtitle = "Manage aliases, search directories, navigation, theme, and search options";
         settings_res.provider_id = "settings";
         settings_res.icon = "preferences-system";
         settings_res.score = 3000.0;

@@ -21,7 +21,8 @@ public:
     void stop();
 
     // Re-grabs with a new "Ctrl+Alt+Space" style string, no restart needed.
-    // Returns false if the string does not parse (previous grab is kept).
+    // Returns false if the string does not parse (previous grab is kept), or if nothing in this
+    // session can bind the key (Wayland with neither the portal nor GNOME).
     // A grab the X server refuses is reported later through grab_failed().
     bool apply_shortcut(const std::string& shortcut);
 

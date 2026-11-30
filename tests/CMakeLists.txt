@@ -23,6 +23,7 @@ set(TEST_TARGETS
     test_async_search_coordinator
     test_database_migrations
     test_shortcut
+    test_global_shortcut
     test_app_indexer
     test_app_provider
     test_file_indexer
@@ -54,6 +55,7 @@ set(TEST_LIBS_test_json nexus_utils)
 set(TEST_LIBS_test_xdg nexus_utils)
 set(TEST_LIBS_test_theme nexus_utils)
 set(TEST_LIBS_test_shortcut nexus_utils)
+set(TEST_LIBS_test_global_shortcut nexus_utils)
 set(TEST_LIBS_test_query nexus_core)
 set(TEST_LIBS_test_executor nexus_core)
 set(TEST_LIBS_test_action_dispatcher nexus_core)
@@ -123,6 +125,12 @@ target_sources(test_ui_accessibility PRIVATE
     ${CMAKE_SOURCE_DIR}/include/nexus/ui/result_widget.hpp)
 target_link_libraries(test_ui_accessibility PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 set_tests_properties(test_ui_accessibility PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen TIMEOUT 60)
+
+# Starts the real shortcut manager with a fake session; no X server or bus needed.
+target_sources(test_global_shortcut PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ui/global_shortcut.cpp ${CMAKE_SOURCE_DIR}/src/ui/portal_shortcut.cpp
+    ${CMAKE_SOURCE_DIR}/include/nexus/ui/global_shortcut.hpp ${CMAKE_SOURCE_DIR}/include/nexus/ui/portal_shortcut.hpp)
+target_link_libraries(test_global_shortcut PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::DBus X11::X11)
 
 # Local-socket test: uses a per-process socket name, never the running launcher's.
 target_sources(test_ipc PRIVATE ${CMAKE_SOURCE_DIR}/src/ui/ipc.cpp)
