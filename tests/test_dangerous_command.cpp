@@ -78,6 +78,67 @@ int main() {
         "sudo --user=root rm -rf /",
         "sudo --chdir=/tmp rm -rf /",
         "env -uFOOC rm -rf /",
+        // Value options of time and xargs: the value is not the command.
+        "time -o out.txt rm -rf /",
+        "time --output out.txt rm -rf /",
+        "time -f %e rm -rf /",
+        "time --format %e reboot",
+        "xargs -n 1 rm -rf",
+        "xargs -I {} rm -rf {}",
+        "xargs -L 1 rm -rf",
+        "xargs -P 4 rm -rf",
+        "xargs -s 100 rm -rf",
+        "xargs -a list.txt rm -rf",
+        "xargs -d , rm -rf",
+        "xargs -E END rm -rf",
+        "xargs -0n 1 rm -rf",
+        "xargs --max-args 1 rm -rf",
+        // env -S runs its value as a command line, followed by the remaining arguments.
+        "env -S 'rm -rf /'",
+        "env -S'rm -rf /'",
+        "env -iS 'rm -rf /'",
+        "env --split-string 'rm -rf /'",
+        "env --split-string='rm -rf /'",
+        "env -S 'rm' -rf /",
+        "env -S 'FOO=1 reboot'",
+        "env -S \"sh -c 'rm -rf /'\"",
+        "sudo env -S 'sudo -u bob rm -rf /'",
+        // Abbreviated long options, which getopt accepts as long as they are unique.
+        "sudo --us bob rm -rf /",
+        "sudo --use bob rm -rf /",
+        "sudo --us=bob rm -rf /",
+        "env --un FOO rm -rf /",
+        "env --spl 'rm -rf /'",
+        "time --out f rm -rf /",
+        "xargs --max-a 1 rm -rf",
+        // An option value that ends in a wrapper's name must not change how the rest is read.
+        "sudo --prompt=/xargs -E rm -rf /",
+        "sudo -p/xargs -E rm -rf /",
+        "sudo -p /xargs -E rm -rf /",
+        "time X=/xargs -E rm -rf /",
+        // xargs -e, -i and -l take only the rest of their own cluster, never the next word.
+        "xargs -ifiles rm -rf files",
+        "xargs -eofs rm -rf /",
+        "xargs -lP rm -rf",
+        "xargs -in reboot",
+        "xargs -eP rm -rf /",
+        "xargs -ia dd if=/dev/zero",
+        // sudo's short value options: chroot, auth type, login class.
+        "sudo -R /mnt rm -rf /",
+        "sudo -a xargs -E rm -rf /",
+        "sudo -c staff rm -rf /",
+        // Their long forms, and an exact no-value name that is a prefix of a value option.
+        "sudo --auth-type xargs -E rm -rf /",
+        "sudo --au xargs -E rm -rf /",
+        "sudo --login-class xargs -E rm -rf /",
+        "sudo --login rm -rf /",
+        "xargs --eof rm -rf /",
+        "doas -a style rm -rf /",
+        // A wrapper named by its full path is still that wrapper.
+        "/usr/bin/sudo rm -rf /",
+        "/usr/bin/env -S 'rm -rf /'",
+        "/usr/bin/xargs rm -rf",
+        "/usr/bin/time -o f rm -rf /",
     };
     for (const char* cmd : dangerous) {
         assert(is_dangerous_command(cmd));
@@ -119,6 +180,22 @@ int main() {
         "command -v dd",
         "command -V dd",
         "for f in *; do echo \"$f\"; done",
+        "time -o out.txt ls",
+        "time --output out.txt ls",
+        "time -f %e ls",
+        "xargs -n 1 echo",
+        "xargs -I {} echo {}",
+        "env -S 'echo hi'",
+        "env -S'ls -la'",
+        "env --split-string='ls -la'",
+        "env -S 'echo rm -rf /'",
+        "env -S",
+        "env -S 'ls; echo' rm",
+        "sudo --us bob ls",
+        "env --un FOO ls",
+        "sudo -- ls",
+        "/usr/bin/sudo ls",
+        "/usr/bin/env -S 'ls -la'",
     };
     for (const char* cmd : harmless) {
         assert(!is_dangerous_command(cmd));
@@ -131,6 +208,19 @@ int main() {
     assert(!is_dangerous_argv(Argv{"echo", "a;rm", "-rf", "/"}));
     assert(!is_dangerous_argv(Argv{"ls", ">", "/dev/sda"}));
     assert(!is_dangerous_argv(Argv{}));
+    assert(is_dangerous_argv(Argv{"env", "-S", "rm -rf /"}));
+    assert(is_dangerous_argv(Argv{"xargs", "-n", "1", "rm", "-rf"}));
+    assert(!is_dangerous_argv(Argv{"env", "-S", "ls -la"}));
+
+    // env -S nested past the depth limit asks instead of expanding further, however harmless the end is.
+    {
+        Argv nested;
+        for (int level = 0; level < 10; ++level) nested.insert(nested.end(), {"env", "-S", "env"});
+        nested.emplace_back("ls");
+        assert(is_dangerous_argv(nested));
+        Argv shallow = {"env", "-S", "env", "-S", "env", "ls"};
+        assert(!is_dangerous_argv(shallow));
+    }
 
     // The shell provider asks before a dangerous command and stays plain for a normal one.
     nexus::providers::ShellProvider provider;

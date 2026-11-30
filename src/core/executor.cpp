@@ -54,6 +54,26 @@ private:
     std::vector<char*> pointers_;
 };
 
+bool is_executable_file(const std::filesystem::path& file) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(file, ec) && access(file.c_str(), X_OK) == 0;
+}
+
+// A name with a '/' is a path; any other name is looked up in $PATH, like execvp does.
+bool resolves_to_program(const std::string& name) {
+    if (name.find('/') != std::string::npos) return is_executable_file(name);
+    // With PATH unset, glibc's execvp searches /bin:/usr/bin; do the same.
+    const char* path = std::getenv("PATH");
+    std::stringstream dirs(path ? path : "/bin:/usr/bin");
+    std::string dir;
+    while (std::getline(dirs, dir, ':')) {
+        // An empty entry would mean the working directory; refusing that is the safer reading.
+        if (dir.empty()) continue;
+        if (is_executable_file(std::filesystem::path(dir) / name)) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 std::optional<std::vector<std::string>> Executor::parse_desktop_exec(std::string_view exec_line) {
@@ -151,6 +171,12 @@ utils::Status Executor::launch_desktop_exec(std::string_view exec_line, bool ter
         return utils::Status::error("can't launch: the command is empty or malformed");
     }
     if (terminal) {
+        // Some terminals hand an -e argument they can't execute to `sh -c`, so only a real program goes through.
+        if (!resolves_to_program(args->front())) {
+            NEXUS_LOG_WARN("Refusing terminal launch: \"" + args->front() + "\" is not a program");
+            const std::string program = "\"" + args->front() + "\"";
+            return utils::Status::error("can't open " + program + " in a terminal: not an executable program");
+        }
         // argv form of -e (no shell); works with xterm-style emulators.
         args->insert(args->begin(), {"x-terminal-emulator", "-e"});
     }
@@ -318,7 +344,9 @@ bool Executor::run_capture(const std::vector<std::string>& args, std::string& ou
     sigemptyset(&sigpipe_only);
     sigaddset(&sigpipe_only, SIGPIPE);
     posix_spawnattr_setsigdefault(&attr, &sigpipe_only);  // Nexus ignores SIGPIPE; tools expect the default
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    // Its own process group, so a timeout also kills whatever the child started.
+    posix_spawnattr_setpgroup(&attr, 0);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
 
     pid_t pid = 0;
     ChildEnvironment env;
@@ -362,8 +390,10 @@ bool Executor::run_capture(const std::vector<std::string>& args, std::string& ou
         if (reaped < 0 && errno == EINTR) reaped = 0;
         if (reaped == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    if (reaped != pid) {
-        failed = true;
+    if (reaped != pid) failed = true;
+    // Kill only while unreaped, so the pid can't have been reused; the child itself may have left its group.
+    if (reaped == 0) {
+        kill(-pid, SIGKILL);
         kill(pid, SIGKILL);
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
@@ -439,19 +469,26 @@ void ChildProcess::terminate(std::chrono::milliseconds grace) {
     in_ = out_ = -1;
     if (pid_ <= 0) return;
     const auto until = std::chrono::steady_clock::now() + grace;
-    int st = 0;
-    bool reaped = false;
-    while (!reaped) {
-        const pid_t r = waitpid(pid_, &st, WNOHANG);
-        if (r == pid_ || (r < 0 && errno != EINTR)) {
-            reaped = true;
+    // Wait without reaping: an unreaped child keeps its pid, so the group signal below can't hit a reused id.
+    bool still_ours = true;
+    for (;;) {
+        siginfo_t info{};
+        const int rc = waitid(P_PID, static_cast<id_t>(pid_), &info, WEXITED | WNOHANG | WNOWAIT);
+        if (rc < 0 && errno == EINTR) continue;
+        if (rc < 0) {
+            still_ours = false;  // already reaped elsewhere: the pid may belong to someone else now
             break;
         }
+        if (info.si_pid == pid_) break;
         if (std::chrono::steady_clock::now() >= until) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    if (!reaped) {
+    if (still_ours) {
+        // The group signal ends what the child started; the child itself is signalled too, as it may have left
+        // its group.
+        kill(-pid_, SIGKILL);
         kill(pid_, SIGKILL);
+        int st = 0;
         while (waitpid(pid_, &st, 0) < 0 && errno == EINTR) {
         }
     }
@@ -495,7 +532,9 @@ ChildProcess Executor::spawn_with_pipes(const std::vector<std::string>& args, co
     sigemptyset(&sigpipe_only);
     sigaddset(&sigpipe_only, SIGPIPE);
     posix_spawnattr_setsigdefault(&attr, &sigpipe_only);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    // Its own process group (pgid = pid), so terminate() can reach the processes it starts too.
+    posix_spawnattr_setpgroup(&attr, 0);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
 
     pid_t pid = 0;
     ChildEnvironment env;

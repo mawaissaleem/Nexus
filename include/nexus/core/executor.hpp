@@ -39,7 +39,8 @@ public:
     ReadStatus read_line(std::string& line, std::chrono::steady_clock::time_point deadline,
                          const std::atomic<bool>& cancel, std::size_t max_bytes = 64 * 1024);
 
-    // Closes stdin, waits up to `grace` for the child to exit, then SIGKILLs it, and reaps it.
+    // Closes stdin, waits up to `grace` for the child to exit, then SIGKILLs the child and its process group
+    // (anything it started that stayed in it), and reaps the child.
     void terminate(std::chrono::milliseconds grace);
 
 private:
@@ -55,7 +56,8 @@ using ShellFailureFn = std::function<void(const std::string& command, const std:
 
 class Executor {
 public:
-    // Execute a desktop application Exec string (tokenised, run without a shell).
+    // Execute a desktop application Exec string (tokenised, run without a shell). With `terminal`, argv[0] must be
+    // an executable file (a path, or a name on $PATH) or nothing starts.
     // The error says why it could not start (empty or malformed command, program not found, ...).
     static utils::Status launch_desktop_exec(std::string_view exec_line, bool terminal = false);
 
@@ -70,14 +72,15 @@ public:
     // nullopt for an unterminated quote or an empty command.
     static std::optional<std::vector<std::string>> parse_desktop_exec(std::string_view exec_line);
 
-    // Runs argv[0] (exact path, no PATH search, no shell) in `cwd`, stdin/stdout on pipes, stderr to a truncated
-    // "<cwd>/plugin.log" (or /dev/null); invalid ChildProcess on failure. Ignores SIGPIPE process-wide once so a dead
-    // child gives EPIPE instead of killing Nexus; every child Nexus starts gets SIGPIPE back at its default.
+    // Runs argv[0] (exact path, no PATH search, no shell) as leader of a new process group in `cwd`, stdin/stdout
+    // on pipes, stderr to a truncated "<cwd>/plugin.log" (or /dev/null); invalid ChildProcess on failure. Ignores
+    // SIGPIPE process-wide once so a dead child gives EPIPE instead of killing Nexus; every child Nexus starts gets
+    // SIGPIPE back at its default.
     static ChildProcess spawn_with_pipes(const std::vector<std::string>& argv, const std::filesystem::path& cwd);
 
     // Runs argv (PATH search, no shell) with stdin and stderr on /dev/null and waits up to `timeout` for it.
     // True only when stdout reached EOF and the child exited 0. More than 64 KiB of output or a child still
-    // running at the timeout is killed and counts as failure.
+    // running at the timeout is killed, together with its process group, and counts as failure.
     static bool run_capture(const std::vector<std::string>& argv, std::string& output,
                             std::chrono::milliseconds timeout = std::chrono::seconds(5));
 

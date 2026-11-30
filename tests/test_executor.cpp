@@ -12,6 +12,9 @@
 #include <thread>
 #include <string>
 #include <vector>
+#include <cerrno>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "check.hpp"
 #include "nexus/core/executor.hpp"
@@ -31,6 +34,32 @@ static bool has_child() {
         if (sscanf(line.c_str() + p + 1, " %c %ld", &state, &ppid) == 2 && ppid == getpid()) return true;
     }
     return false;
+}
+
+// Waits up to 2 s for `pid` (a child of this process, which is a subreaper) to end. One that is still there is
+// killed before returning, so a failed check never leaves it behind.
+static bool ended_by_itself(pid_t pid) {
+    bool gone = false;
+    for (int i = 0; i < 100 && !gone; ++i) {
+        waitpid(pid, nullptr, WNOHANG);
+        gone = kill(pid, 0) == -1 && errno == ESRCH;
+        if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (!gone) {
+        kill(pid, SIGKILL);
+        waitpid(pid, nullptr, 0);
+    }
+    return gone;
+}
+
+// A hung terminate() would block ctest for a minute and leave the plugin behind; this ends both quickly.
+static pid_t watchdog_victim = -1;
+static void on_watchdog(int) {
+    if (watchdog_victim > 0) kill(watchdog_victim, SIGKILL);
+    const char message[] = "terminate() hung\n";
+    const ssize_t written = write(STDERR_FILENO, message, sizeof message - 1);
+    (void)written;
+    _exit(1);
 }
 
 int main() {
@@ -120,6 +149,39 @@ int main() {
         r = run("fakeapp \"x y\" z", true);
         assert(r.first);
         assert(r.second == "[-e][fakeapp][x y][z]");
+        r = run("/bin/true --x", true);
+        assert(r.first);
+        assert(r.second == "[-e][/bin/true][--x]");
+
+        // A terminal launch needs a real program: some terminals run an -e argument they can't execute via `sh -c`.
+        {
+            const auto plain_file = dir / "notes.txt";
+            std::ofstream(plain_file) << "not a program\n";
+            const std::string refused[] = {
+                "nexus-no-such-program --x", "\"sh -c id\"", "/nonexistent/nexus-no-such-binary", dir.string(),
+                plain_file.string(),
+            };
+            std::filesystem::remove(out);
+            for (const std::string& exec : refused) {
+                const nexus::utils::Status status = Executor::launch_desktop_exec(exec, true);
+                CHECK_EQ(static_cast<bool>(status), false);
+                CHECK_EQ(status.message().find("in a terminal") != std::string::npos, true);
+            }
+            // The fake terminal would have written its arguments by now if anything had been started.
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            CHECK_EQ(std::filesystem::exists(out), false);
+        }
+
+        // With PATH unset, argv[0] is looked up in /bin:/usr/bin like execvp does, so it isn't refused. Only checked
+        // where no real terminal is installed there, so the test never opens one.
+        const bool real_terminal = std::filesystem::exists("/usr/bin/x-terminal-emulator") ||
+                                   std::filesystem::exists("/bin/x-terminal-emulator");
+        if (!real_terminal) {
+            unsetenv("PATH");
+            const nexus::utils::Status status = Executor::launch_desktop_exec("true --x", true);
+            CHECK_EQ(status.message().find("not an executable program"), std::string::npos);
+            CHECK_EQ(status.message().find("x-terminal-emulator") != std::string::npos, true);
+        }
 
         setenv("PATH", saved.c_str(), 1);
         std::filesystem::remove_all(dir);
@@ -315,6 +377,40 @@ int main() {
             p.terminate(ms(50));
             assert(std::chrono::steady_clock::now() - t0 < ms(1000));
         }
+        // terminate() also ends what the child started, whether the child exits on EOF or has to be killed.
+        {
+            // Orphans of the plugin are reparented to this process, so their exit can be reaped and checked here.
+            prctl(PR_SET_CHILD_SUBREAPER, 1);
+            auto grandchild_ends = [&](const char* script) {
+                auto p = Executor::spawn_with_pipes({"/bin/sh", "-c", script}, {});
+                const bool started = p.read_line(line, soon(2000), no_cancel) == RS::Line;
+                p.terminate(ms(300));
+                assert(started);
+                return ended_by_itself(std::stoi(line));
+            };
+            CHECK_EQ(grandchild_ends("sleep 300 >/dev/null 2>&1 & echo $!; exec cat"), true);
+            CHECK_EQ(grandchild_ends("sleep 300 >/dev/null 2>&1 & echo $!; exec sleep 300"), true);
+            prctl(PR_SET_CHILD_SUBREAPER, 0);
+        }
+        // terminate() still ends a plugin that moved itself out of its own process group, and doesn't hang on it.
+        {
+            const char* script = "import os, time\n"
+                                 "os.setpgid(0, os.getpgid(os.getppid()))\n"
+                                 "print(os.getpid(), flush=True)\n"
+                                 "time.sleep(300)\n";
+            auto p = Executor::spawn_with_pipes({"/usr/bin/env", "python3", "-c", script}, {});
+            assert(p.read_line(line, soon(5000), no_cancel) == RS::Line);
+            watchdog_victim = std::stoi(line);
+            const auto previous = signal(SIGALRM, on_watchdog);
+            alarm(10);
+            const auto t0 = std::chrono::steady_clock::now();
+            p.terminate(ms(100));
+            alarm(0);
+            signal(SIGALRM, previous);
+            assert(std::chrono::steady_clock::now() - t0 < ms(1000));
+            CHECK_EQ(kill(watchdog_victim, 0) == -1 && errno == ESRCH, true);
+            watchdog_victim = -1;
+        }
         assert(!Executor::spawn_with_pipes({"/nonexistent/nexus-plugin"}, {}).valid());
         assert(!has_child());
         std::filesystem::remove_all(dir);
@@ -407,6 +503,17 @@ int main() {
         const auto t0 = std::chrono::steady_clock::now();
         assert(!Executor::run_capture({"sh", "-c", "exec >&-; sleep 5"}, out, std::chrono::milliseconds(200)));
         assert(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
+    }
+
+    // run_capture: a timeout also kills what the child started, not only the child.
+    {
+        prctl(PR_SET_CHILD_SUBREAPER, 1);
+        std::string out;
+        const char* script = "sleep 300 >/dev/null 2>&1 & echo $!; exec sleep 300";
+        assert(!Executor::run_capture({"sh", "-c", script}, out, std::chrono::milliseconds(1000)));
+        assert(!out.empty());
+        CHECK_EQ(ended_by_itself(std::stoi(out)), true);
+        prctl(PR_SET_CHILD_SUBREAPER, 0);
     }
 
     // run_capture: the child gets SIGPIPE back at its default even though Nexus ignores it.
