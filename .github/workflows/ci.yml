@@ -80,6 +80,74 @@ jobs:
           desktop-file-validate packaging/nexus.desktop
           packaging/check_install.sh build
 
+  # Qt 6 on 24.04 for both sanitizer jobs: that image ships clang 18, whose TSan knows glibc's
+  # pthread_cond_clockwait (older runtimes report false races on every timed condition wait).
+  asan-ubsan:
+    name: ASan + UBSan
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      # full stacks, so the Qt leak suppressions can match their callers
+      ASAN_OPTIONS: fast_unwind_on_malloc=0
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/sanitizers/lsan.supp
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build qt6-base-dev libsqlite3-dev libx11-dev
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTING=ON
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # the timing benchmark is meaningless under a sanitizer
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -LE perf
+
+  tsan:
+    name: clang TSan
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      TSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/sanitizers/tsan.supp
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake ninja-build qt6-base-dev libsqlite3-dev libx11-dev
+
+      # TSan aborts at start-up when the kernel randomises mappings with more than 28 bits
+      - name: Lower mmap randomisation
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTING=ON
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # the timing benchmark is meaningless under a sanitizer
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -LE perf
+
   packages:
     name: .deb and AppImage
     # 22.04 keeps the AppImage runnable on older distributions (older glibc)

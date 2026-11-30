@@ -1,0 +1,6 @@
+# Qt's offscreen platform plugin and fontconfig keep their screen and font data until exit.
+leak:libqoffscreen.so
+leak:libfontconfig.so
+leak:QPlatformScreen::QPlatformScreen
+leak:QScreen::QScreen
+leak:QWindowSystemInterface::handleScreenAdded

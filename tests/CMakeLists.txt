@@ -89,7 +89,19 @@ foreach(test_name ${TEST_TARGETS})
 endforeach()
 
 # Include-level layering check: catches header-only and unlinked wrong-direction includes.
-add_test(NAME test_layering COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_layering.cmake)
+add_test(NAME test_layering
+    COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_SOURCE_DIR}" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_layering.cmake)
+
+# Each fixture breaks one rule on purpose; the check must reject it with the matching message.
+function(add_layering_fixture_test fixture expected_message)
+    add_test(NAME test_layering_rejects_${fixture}
+        COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/layering_fixtures/${fixture}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_layering.cmake)
+    set_tests_properties(test_layering_rejects_${fixture} PROPERTIES PASS_REGULAR_EXPRESSION "${expected_message}")
+endfunction()
+add_layering_fixture_test(unknown_dir "unknown layer directory")
+add_layering_fixture_test(angle_include "core may not include nexus/ui")
+add_layering_fixture_test(relative_include "relative \\.\\./ include")
 
 
 target_compile_definitions(test_action_dispatcher PRIVATE NEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

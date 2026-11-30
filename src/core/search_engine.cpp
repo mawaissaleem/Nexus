@@ -185,7 +185,11 @@ std::vector<SearchResult> SearchEngine::search(const Query& input, std::atomic<b
             continue;
         }
         dispatched.push_back(i);
-        ++batch->pending;
+        {
+            // an earlier task may be decrementing pending under this lock right now
+            std::lock_guard<std::mutex> lock(batch->m);
+            ++batch->pending;
+        }
         pool_->submit([batch, provider, busy, i] {
             std::optional<std::vector<SearchResult>> out;
             if (!batch->cancel.load()) {

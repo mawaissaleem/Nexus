@@ -123,7 +123,9 @@ int main() {
         const auto out = dir / "args.txt";
         for (const char* name : {"fakeapp", "x-terminal-emulator"}) {
             std::ofstream f(dir / name);
-            f << "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done > '" << out.string() << "'\n";
+            // Written aside and renamed, so the polling below never reads a half-written file.
+            f << "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done > '" << out.string() << ".tmp' && mv '"
+              << out.string() << ".tmp' '" << out.string() << "'\n";
             f.close();
             std::filesystem::permissions(dir / name, std::filesystem::perms::owner_all);
         }
@@ -357,11 +359,13 @@ int main() {
             };
             auto p = Executor::spawn_with_pipes({"/bin/grep", "SigIgn", "/proc/self/status"}, {});
             assert(p.read_line(line, soon(2000), no_cancel) == RS::Line && !sigpipe_ignored(line));
+            // The redirect creates the file before grep writes, so wait for the line itself; grep writes it at once.
             auto file_line = [&](const std::filesystem::path& f) {
-                for (int i = 0; i < 250 && !std::filesystem::exists(f); ++i) std::this_thread::sleep_for(ms(20));
-                std::this_thread::sleep_for(ms(50));  // let the writer finish the line
                 std::string l;
-                std::getline(std::ifstream(f), l);
+                for (int i = 0; i < 250 && l.empty(); ++i) {
+                    std::this_thread::sleep_for(ms(20));
+                    std::getline(std::ifstream(f), l);
+                }
                 return l;
             };
             assert(Executor::launch_desktop_exec("/bin/sh -c \"grep SigIgn /proc/self/status > '" +

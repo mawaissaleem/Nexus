@@ -1,0 +1,4 @@
+# Qt and libdbus are not built with TSan, so their lock-free queues and the QDBus thread look like races.
+# This also hides races in our own code whose stack passes through Qt; core concurrency is tested without Qt.
+race:libQt*
+race:libdbus*
