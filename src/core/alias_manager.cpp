@@ -133,10 +133,23 @@ utils::Status AliasManager::load(const std::string& custom_path) {
     }
 
     // A saved empty list is the user's choice; only an unreadable list falls back to the defaults.
-    if (!loaded.empty() || root.array.empty()) {
+    const bool use_loaded = !loaded.empty() || root.array.empty();
+    const size_t skipped = root.array.size() - loaded.size();
+    if (use_loaded) {
         aliases_ = std::move(loaded);
     }
-    return {};
+    if (skipped == 0) return {};
+
+    // The next save writes only what was read, so keep the file with the skipped entries first.
+    const std::string backup = utils::preserve_malformed_file(file_path_, buf.str());
+    const std::string kept_at = backup.empty() ? "nowhere (backup failed)" : backup;
+    std::string in_use = "the readable aliases";
+    if (!use_loaded) in_use = "built-in aliases";
+    const char* noun = skipped == 1 ? " entry" : " entries";
+    const std::string reason = std::to_string(skipped) + noun + " without a usable name and target";
+    NEXUS_LOG_ERROR("Aliases file " + file_path_ + " has " + reason + "; original kept at " + kept_at);
+    return utils::Status::error("can't use " + reason + " in " + file_path_ + " (using " + in_use +
+                                ", the original is kept at " + kept_at + ")");
 }
 
 utils::Status AliasManager::save() {

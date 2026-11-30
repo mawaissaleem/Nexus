@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -484,7 +485,28 @@ int main() {
         const fs::path empty_file = dir / "empty.json";
         std::ofstream(empty_file) << "[]\n";
         CHECK_EQ(AliasManager(empty_file.string()).get_aliases().size(), size_t(0));
+        assert(AliasManager(empty_file.string()).load_status());
         CHECK_EQ(AliasManager((dir / "none.json").string()).get_aliases().size(), default_count);
+
+        // Entries that can't be read are reported and the file is kept aside before a save can drop them.
+        const fs::path junk_file = dir / "junk.json";
+        const std::string junk = "[{\"x\": 1}]\n";
+        std::ofstream(junk_file) << junk;
+        const AliasManager junk_only(junk_file.string());
+        CHECK_EQ(junk_only.get_aliases().size(), default_count);
+        assert(!junk_only.load_status());
+        assert(has(junk_only.load_status(), "built-in aliases"));
+        std::stringstream junk_backup;
+        junk_backup << std::ifstream(junk_file.string() + ".malformed").rdbuf();
+        CHECK_EQ(junk_backup.str(), junk);
+
+        const fs::path mixed_file = dir / "mixed.json";
+        std::ofstream(mixed_file) << "[{\"name\": \"a\", \"target\": \"https://a.example\"}, {\"name\": \"b\"}]\n";
+        const AliasManager mixed(mixed_file.string());
+        CHECK_EQ(mixed.get_aliases().size(), size_t(1));
+        assert(has(mixed.load_status(), "1 entry "));
+        assert(has(mixed.load_status(), "the readable aliases"));
+        assert(fs::exists(mixed_file.string() + ".malformed"));
 
         fs::remove_all(dir);
     }
