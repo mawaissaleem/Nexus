@@ -231,6 +231,7 @@ Aliases resolve to URLs, directories, files or commands; the type is detected fr
 ```bash
 nexus alias add up '>sudo apt update'
 nexus alias add o 'code "My Dir"'
+nexus alias add o code "My Dir"      # same result: a word with spaces is quoted for you
 ```
 
 In the launcher, `alias up >sudo apt update` works as typed. Shell aliases show "runs in shell" in the result subtitle.

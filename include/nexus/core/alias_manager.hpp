@@ -2,6 +2,7 @@
 
 #include "nexus/utils/status.hpp"
 #include <string>
+#include <string_view>
 #include <vector>
 #include <mutex>
 
@@ -16,10 +17,14 @@ enum class AliasType {
 };
 
 struct AliasEntry {
-    std::string name;    // Nickname (e.g. "gh", "nexus", "docs")
+    std::string name;    // Nickname (e.g. "gh", "music", "docs")
     std::string target;  // Target link, path, or command
     AliasType type{AliasType::Command};
 };
+
+// One literal word of an Exec-style command line. A backslash is doubled twice: the string-escape pass and the
+// quote pass each strip one.
+std::string exec_quoted(std::string_view text);
 
 class AliasManager {
 public:
@@ -41,6 +46,7 @@ public:
 
 private:
     void set_defaults();
+    utils::Status save_or_restore(std::vector<AliasEntry> before);
 
     mutable std::mutex mutex_;
     std::string file_path_;

@@ -1,5 +1,6 @@
 #include "nexus/app/cli.hpp"
 #include "nexus/app/services.hpp"
+#include "nexus/core/alias_manager.hpp"
 #include "nexus/core/query.hpp"
 #include "nexus/index/database.hpp"
 #include "nexus/utils/logger.hpp"
@@ -8,6 +9,7 @@
 #include <iomanip>
 #include <ostream>
 #include <set>
+#include <string_view>
 
 namespace nexus::app {
 namespace {
@@ -96,11 +98,32 @@ int run_dir(const Args& args, core::ConfigManager& config, std::ostream& out, st
     return 0;
 }
 
+// Characters the launcher's Exec-line parser splits on, unescapes or expands; a word holding one must be quoted.
+constexpr std::string_view kExecSpecialChars = " \t\n\"\\%";
+
+// One word is the whole target as typed. Several words are joined: a shell target as plain text, any other
+// target with each word the Exec-line parser would split or rewrite quoted, so it launches as that exact argument.
+std::string join_alias_target(const Args& args) {
+    const bool quote_words = args.size() > 4 && args[3].rfind('>', 0) != 0;
+    std::string target;
+    for (size_t i = 3; i < args.size(); ++i) {
+        // An empty word is quoted too, or the parser drops it and the next word takes its place.
+        const bool is_special = args[i].empty() || args[i].find_first_of(kExecSpecialChars) != std::string::npos;
+        const bool needs_quotes = quote_words && is_special;
+        if (i > 3) target += ' ';
+        if (needs_quotes) {
+            target += core::exec_quoted(args[i]);
+        } else {
+            target += args[i];
+        }
+    }
+    return target;
+}
+
 int run_alias(const Args& args, core::AliasManager& aliases, std::ostream& out, std::ostream& err) {
     const std::string sub = args.size() >= 2 ? args[1] : "";
     if (sub == "add" && args.size() >= 4) {
-        std::string target = args[3];
-        for (size_t i = 4; i < args.size(); ++i) target += " " + args[i];  // unquoted multi-word target
+        const std::string target = join_alias_target(args);
         const utils::Status added = aliases.add_alias(args[2], target);
         if (!added) {
             err << "Failed: " << added.message() << '\n';

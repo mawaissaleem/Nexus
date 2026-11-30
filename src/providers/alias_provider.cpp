@@ -25,24 +25,6 @@ std::string get_icon_for_type(core::AliasType type) {
     return "emblem-favorite";
 }
 
-// One literal Exec-line word. A backslash is doubled twice: the string-escape pass and the quote pass each strip one.
-std::string exec_quoted(std::string_view text) {
-    std::string out = "\"";
-    for (const char c : text) {
-        if (c == '\\') {
-            out += "\\\\\\\\";
-        } else if (c == '"') {
-            out += "\\\"";
-        } else if (c == '%') {
-            out += "%%";
-        } else {
-            out += c;
-        }
-    }
-    out += '"';
-    return out;
-}
-
 // `~` becomes the real home: passed on literally it would resolve against the cwd. Nullopt when there is no usable
 // home. A shell alias keeps its text, since the shell expands `~` itself.
 std::optional<std::string> resolve_target(const core::AliasEntry& alias) {
@@ -53,7 +35,7 @@ std::optional<std::string> resolve_target(const core::AliasEntry& alias) {
     if (alias.type != core::AliasType::Command || !home_expanded) return expanded;
 
     // A command is re-read as an Exec line, so a space, quote or `%` in the home must stay part of the path.
-    return exec_quoted(utils::home_dir().string()) + alias.target.substr(1);
+    return core::exec_quoted(utils::home_dir().string()) + alias.target.substr(1);
 }
 
 }  // namespace

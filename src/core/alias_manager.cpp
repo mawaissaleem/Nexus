@@ -13,6 +13,23 @@
 
 namespace nexus::core {
 
+std::string exec_quoted(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '\\') {
+            out += "\\\\\\\\";
+        } else if (c == '"') {
+            out += "\\\"";
+        } else if (c == '%') {
+            out += "%%";
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+    return out;
+}
+
 AliasType AliasManager::detect_type(std::string_view target) {
     if (!target.empty() && target.front() == '>') return AliasType::Shell;
     for (const std::string_view prefix : {"http://", "https://", "www."}) {
@@ -68,10 +85,6 @@ void AliasManager::set_defaults() {
 
     const std::string home_str = utils::home_dir().string();
 
-    std::error_code ec;
-    auto cwd = std::filesystem::current_path(ec).string();
-
-    aliases_.push_back({"nexus", cwd, AliasType::Directory});
     aliases_.push_back({"gh", "https://github.com", AliasType::Url});
     aliases_.push_back({"google", "https://google.com", AliasType::Url});
 
@@ -119,7 +132,8 @@ utils::Status AliasManager::load(const std::string& custom_path) {
         loaded.push_back(std::move(entry));
     }
 
-    if (!loaded.empty()) {
+    // A saved empty list is the user's choice; only an unreadable list falls back to the defaults.
+    if (!loaded.empty() || root.array.empty()) {
         aliases_ = std::move(loaded);
     }
     return {};
@@ -158,8 +172,10 @@ std::vector<AliasEntry> AliasManager::get_aliases() const {
 utils::Status AliasManager::add_alias(const std::string& name, const std::string& target) {
     if (name.empty() || target.empty()) return utils::Status::error("an alias needs both a name and a target");
 
+    std::vector<AliasEntry> before;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        before = aliases_;
         auto it = std::find_if(aliases_.begin(), aliases_.end(), [&](const AliasEntry& a) { return a.name == name; });
 
         if (it != aliases_.end()) {
@@ -174,12 +190,14 @@ utils::Status AliasManager::add_alias(const std::string& name, const std::string
         }
     }
 
-    return save();
+    return save_or_restore(std::move(before));
 }
 
 utils::Status AliasManager::remove_alias(const std::string& name) {
+    std::vector<AliasEntry> before;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        before = aliases_;
         auto it = std::remove_if(aliases_.begin(), aliases_.end(), [&](const AliasEntry& a) { return a.name == name; });
         if (it != aliases_.end()) {
             aliases_.erase(it, aliases_.end());
@@ -187,7 +205,17 @@ utils::Status AliasManager::remove_alias(const std::string& name) {
             return utils::Status::error("there is no alias named \"" + name + "\"");
         }
     }
-    return save();
+    return save_or_restore(std::move(before));
+}
+
+// A failed save must not leave the change in memory, or the list shown would differ from the file.
+utils::Status AliasManager::save_or_restore(std::vector<AliasEntry> before) {
+    utils::Status saved = save();
+    if (!saved) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        aliases_ = std::move(before);
+    }
+    return saved;
 }
 
 }  // namespace nexus::core

@@ -32,9 +32,8 @@ struct App {
 struct Case {
     std::string name, query;
     std::vector<App> apps{};
-    std::vector<index::FileEntry> files{};  // build with file(): name comes from path
-    std::vector<std::pair<std::string, std::string>>
-        aliases{};  // added to the defaults (gh, google, nexus, docs, downloads)
+    std::vector<index::FileEntry> files{};                       // build with file(): name comes from path
+    std::vector<std::pair<std::string, std::string>> aliases{};  // added to the defaults (gh, google, docs, downloads)
     std::string expected_top;
     bool known_failure{false};  // ranking gets this wrong today
 };

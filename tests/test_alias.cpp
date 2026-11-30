@@ -223,6 +223,11 @@ int main() {
         auto r = run("plainrec", "nexus-fake-rec a|b $HOME");
         assert(r.first && r.second == "[a|b][$HOME]");
 
+        // A quoted multi-word argument reaches the program as one argument.
+        r = run("quotedrec", "nexus-fake-rec " + exec_quoted("My Dir") + " b");
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, std::string("[My Dir][b]"));
+
         // (b) '>' target: runs through the shell, which expands $HOME.
         const char* home = std::getenv("HOME");
         r = run("shellrec", ">nexus-fake-rec $HOME");
@@ -460,6 +465,26 @@ int main() {
         assert(created.size() == 1 && created[0].action_kind == ActionKind::Internal);
         const auto not_saved = dispatch_action(created[0], launcher);
         assert(!not_saved && has(not_saved, "can't write") && has(not_saved, unwritable.string()));
+
+        // A failed save leaves the in-memory list as the file has it, for add and for remove.
+        const fs::path blocked = dir / "missing_dir" / "aliases.json";
+        AliasManager rollback(blocked.string());
+        const size_t default_count = rollback.get_aliases().size();
+        assert(!rollback.add_alias("fresh", "https://fresh.example"));
+        CHECK_EQ(rollback.get_aliases().size(), default_count);
+        assert(!rollback.add_alias("gh", "https://changed.example"));
+        for (const auto& a : rollback.get_aliases()) assert(a.target != "https://changed.example");
+        assert(!rollback.remove_alias("gh"));
+        CHECK_EQ(rollback.get_aliases().size(), default_count);
+
+        // No default alias depends on where Nexus was started.
+        for (const auto& a : rollback.get_aliases()) assert(a.name != "nexus");
+
+        // A saved empty list stays empty after a restart; a missing file gives the defaults.
+        const fs::path empty_file = dir / "empty.json";
+        std::ofstream(empty_file) << "[]\n";
+        CHECK_EQ(AliasManager(empty_file.string()).get_aliases().size(), size_t(0));
+        CHECK_EQ(AliasManager((dir / "none.json").string()).get_aliases().size(), default_count);
 
         fs::remove_all(dir);
     }

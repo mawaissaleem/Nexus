@@ -1,7 +1,9 @@
 #include "nexus/app/cli.hpp"
 #include "nexus/core/alias_manager.hpp"
 #include "nexus/core/config_manager.hpp"
+#include "nexus/core/executor.hpp"
 #include "nexus/index/database.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -100,6 +102,35 @@ int main() {
     r = run({"alias", "add", "up", ">sudo", "apt", "update"}, config, aliases);
     assert(r.rc == 0 && has(r.out, "-> >sudo apt update"));
     assert(aliases.get_aliases().size() >= 2);
+    // Words with spaces stay one word in a plain target; a shell target is joined as typed.
+    r = run({"alias", "add", "o", "code", "My Dir"}, config, aliases);
+    assert(r.rc == 0 && has(r.out, "-> code \"My Dir\""));
+    r = run({"alias", "add", "o2", "code \"My Dir\""}, config, aliases);
+    assert(r.rc == 0 && has(r.out, "-> code \"My Dir\""));
+    r = run({"alias", "add", "sh", ">echo", "a b"}, config, aliases);
+    assert(r.rc == 0 && has(r.out, "-> >echo a b"));
+    // Each word must come back unchanged when the launcher parses the stored target.
+    const std::vector<std::vector<std::string>> words_cases = {
+        {"code", "a\nb"},
+        {"grep", "\"TODO\"", "notes.txt"},
+        {"echo", "a\\sb"},
+        {"echo", "a\\\\b"},
+        {"printf", "%s\\n", "x"},
+        {"echo", "it's \"q\" $HOME `x` 100%f"},
+        {"echo", "it's", "$HOME", "`x`", "100%f"},
+        {"echo", "plain"},
+        {"grep", "", "notes.txt"},
+    };
+    for (const auto& words : words_cases) {
+        std::vector<std::string> cmd = {"alias", "add", "rt"};
+        cmd.insert(cmd.end(), words.begin(), words.end());
+        assert(run(cmd, config, aliases).rc == 0);
+        const auto list = aliases.get_aliases();
+        const auto entry = std::find_if(list.begin(), list.end(), [](const auto& a) { return a.name == "rt"; });
+        assert(entry != list.end());
+        const auto argv = nexus::core::Executor::parse_desktop_exec(entry->target);
+        assert(argv && *argv == words);
+    }
     r = run({"alias", "list"}, config, aliases);
     assert(r.rc == 0 && has(r.out, " - gh -> https://github.com") && has(r.out, " - up -> >sudo apt update"));
     r = run({"alias", "remove", "gh"}, config, aliases);
