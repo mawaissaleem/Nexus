@@ -18,6 +18,15 @@ struct JsonValue {
     std::vector<JsonValue> array;
     std::vector<std::pair<std::string, JsonValue>> object;
 
+    // Defined in json.cpp: `object` holds pairs of this still-incomplete type, and clang with libstdc++ 14
+    // rejects that if the special members are instantiated inside the class.
+    JsonValue();
+    ~JsonValue();
+    JsonValue(const JsonValue&);
+    JsonValue(JsonValue&&) noexcept;
+    JsonValue& operator=(const JsonValue&);
+    JsonValue& operator=(JsonValue&&) noexcept;
+
     [[nodiscard]] bool is_string() const noexcept { return type == Type::String; }
     [[nodiscard]] bool is_array() const noexcept { return type == Type::Array; }
     [[nodiscard]] bool is_object() const noexcept { return type == Type::Object; }
