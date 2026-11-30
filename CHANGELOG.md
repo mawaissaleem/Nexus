@@ -8,7 +8,7 @@ version is `0`, expect breaking changes between minor versions.
 
 ---
 
-## [0.10.0] — YYYY-MM-DD
+## [0.10.0] — 2026-12-01
 
 Nexus now tells you when it can't save or read its files, and no longer
 loses your aliases or settings when something goes wrong.
