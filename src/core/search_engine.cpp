@@ -228,7 +228,8 @@ std::vector<SearchResult> SearchEngine::search(const Query& input, std::atomic<b
                 for (size_t i : dispatched) {
                     if (!batch->done[i]) {
                         NEXUS_LOG_WARN("Provider " + current_providers[i]->id() + " exceeded its " +
-                                       std::to_string(provider_budget_.count()) + " ms budget, results dropped");
+                                       std::to_string(provider_budget_.count()) +
+                                       " ms budget (queue time included), results dropped");
                     }
                 }
             }

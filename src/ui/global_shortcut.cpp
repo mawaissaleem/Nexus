@@ -10,10 +10,6 @@
 #include <unistd.h>
 #endif
 
-#if defined(Q_OS_WIN)
-#include <windows.h>
-#endif
-
 namespace nexus::ui {
 
 namespace {
@@ -45,9 +41,6 @@ bool GlobalShortcutManager::start() {
 
 #if defined(Q_OS_LINUX)
     listener_thread_ = std::thread(&GlobalShortcutManager::run_x11_listener, this);
-    return true;
-#elif defined(Q_OS_WIN)
-    listener_thread_ = std::thread(&GlobalShortcutManager::run_windows_listener, this);
     return true;
 #else
     NEXUS_LOG_WARN("Global shortcuts not supported on this platform.");
@@ -207,29 +200,6 @@ void GlobalShortcutManager::run_x11_listener() {
         XUngrabKey(display, code, mod, root);
     }
     XCloseDisplay(display);
-}
-#endif
-
-#if defined(Q_OS_WIN)
-void GlobalShortcutManager::run_windows_listener() {
-    const int HOTKEY_ID = 1001;
-    if (!RegisterHotKey(NULL, HOTKEY_ID, MOD_ALT, VK_SPACE)) {
-        NEXUS_LOG_ERROR("Failed to register Windows Alt+Space hotkey");
-        running_.store(false);
-        return;
-    }
-
-    NEXUS_LOG_INFO("Global Alt+Space shortcut listener started (Windows)");
-
-    MSG msg;
-    while (running_.load() && GetMessage(&msg, NULL, 0, 0)) {
-        if (msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID) {
-            NEXUS_LOG_DEBUG("Alt+Space triggered on Windows");
-            QMetaObject::invokeMethod(this, "activated", Qt::QueuedConnection);
-        }
-    }
-
-    UnregisterHotKey(NULL, HOTKEY_ID);
 }
 #endif
 

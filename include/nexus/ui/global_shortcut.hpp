@@ -38,7 +38,6 @@ signals:
 private:
     bool apply_portal_shortcut(const std::string& shortcut);
     void run_x11_listener();
-    void run_windows_listener();
 
     utils::HotkeyBackend backend_;
     PortalShortcut portal_;

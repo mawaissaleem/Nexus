@@ -50,7 +50,6 @@ public:
 
     // Usage & ranking learning
     bool record_usage(const std::string& app_id, const std::string& query_text);
-    int get_usage_count(const std::string& app_id);
     // Usage per app_id in one query, only from past queries that are a prefix of `query` or start
     // with it (case/space-insensitive): event count and the newest event's time (Unix seconds, UTC).
     // Apps with no such events are absent.

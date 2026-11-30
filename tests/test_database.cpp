@@ -41,11 +41,11 @@ int main() {
 
     // Test usage tracking
     assert(db.get_usage_counts("app").empty());
-    assert(db.get_usage_count("app1") == 0);
     assert(db.record_usage("app1", "app"));
     assert(db.record_usage("app1", "one"));
-    assert(db.get_usage_count("app1") == 2);
-    assert(db.get_usage_count("app2") == 0);
+    assert(db.get_usage_counts("app").at("app1").count == 1);
+    assert(db.get_usage_counts("one").at("app1").count == 1);
+    assert(db.get_usage_counts("app").count("app2") == 0);
 
     // Bulk counts: one entry per used app, unused apps absent
     auto counts = db.get_usage_counts("app");
@@ -121,7 +121,7 @@ int main() {
         Database::ClearedHistory cleared;
         assert(h.clear_history(cleared));
         assert(cleared.usage_events == 2 && cleared.queries == 1);
-        assert(h.get_usage_count("keep") == 0 && h.get_usage_counts("k").empty());
+        assert(h.get_usage_counts("k").empty() && h.get_usage_counts("ke").empty());
         assert(h.load_applications().size() == 1);
         Database::ClearedHistory again;
         assert(h.clear_history(again));
@@ -206,7 +206,8 @@ int main() {
             assert(ro.open());
             const auto persisted = ro.persistence();
             assert(!persisted && has(persisted.message(), file.string()) && has(persisted.message(), "read-only"));
-            assert(ro.record_usage("app", "a") && ro.get_usage_count("app") == 1);  // the memory copy works
+            assert(ro.record_usage("app", "a") &&
+                   ro.get_usage_counts("a").at("app").count == 1);  // the memory copy works
 
             // After the fallback the real path is still known, so a later refusal names it and not ":memory:".
             ro.close();
@@ -236,7 +237,8 @@ int main() {
         assert(locked.open());
         const auto persisted = locked.persistence();
         assert(!persisted && has(persisted.message(), file.string()) && has(persisted.message(), "not writable"));
-        assert(locked.record_usage("app", "a") && locked.get_usage_count("app") == 1);  // the memory copy works
+        assert(locked.record_usage("app", "a") &&
+               locked.get_usage_counts("a").at("app").count == 1);  // the memory copy works
         locked.close();
         const auto refused = locked.open(Database::MemoryFallback::refuse);
         assert(!refused && !locked.is_open() && has(refused.message(), "not writable"));

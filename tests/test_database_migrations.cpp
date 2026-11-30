@@ -200,8 +200,12 @@ void test_legacy_db() {
         }
         assert(found_app1);
 
-        assert(db.get_usage_count("legacy.app.1") == 2);
-        assert(db.get_usage_count("legacy.app.2") == 0);
+        const int legacy1 =
+            raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM usage_events WHERE app_id='legacy.app.1';");
+        const int legacy2 =
+            raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM usage_events WHERE app_id='legacy.app.2';");
+        assert(legacy1 == 2);
+        assert(legacy2 == 0);
 
         db.close();
     }
@@ -308,8 +312,13 @@ void test_failure_rollback() {
     {
         nexus::index::Database db(temp_file.string());
         nexus::index::internal::set_database_migrations_for_testing(db, injected);
-        assert(!db.open());
+        // The in-memory fallback runs the same broken list, so the DB ends up closed, not "fell back to memory".
+        const auto opened = db.open();
+        assert(!opened);
         assert(!db.is_open());
+        assert(db.persistence());
+        assert(opened.message().find(temp_file.string()) != std::string::npos);
+        assert(opened.message().find("in-memory fallback failed") != std::string::npos);
     }
 
     // Verify rollback: partial changes rolled back, version not bumped, later migrations did not run
@@ -362,7 +371,7 @@ void test_newer_than_binary() {
         assert(db.open() && db.is_open());
         const std::string why = db.persistence().message();
         assert(why.find(temp_file.string()) != std::string::npos && why.find("schema is newer") != std::string::npos);
-        assert(db.record_usage("app", "q") && db.get_usage_count("app") == 1);
+        assert(db.record_usage("app", "q") && db.get_usage_counts("q").at("app").count == 1);
     }
 
     // Contents must be completely untouched
@@ -402,8 +411,11 @@ void test_invalid_migration_list() {
     {
         nexus::index::Database db(temp_file.string());
         nexus::index::internal::set_database_migrations_for_testing(db, gap);
-        assert(!db.open());
+        const auto opened = db.open();
+        assert(!opened);
         assert(!db.is_open());
+        assert(db.persistence());
+        assert(opened.message().find("in-memory fallback failed") != std::string::npos);
     }
 
     {
@@ -523,7 +535,6 @@ void test_files_migration_from_v1() {
     assert(db.schema_version() == 4);
     assert(raw_table_exists(temp_file.string(), "files"));
     assert(db.load_applications().size() == 1);
-    assert(db.get_usage_count("v1.app") == 2);
     assert(db.get_usage_counts("v1").at("v1.app").count == 2);  // migration 3 backfilled query_norm
     assert(db.get_usage_counts("v1").at("v1.app").last_used ==
            1609459210);  // newest of the two: 2021-01-01 00:00:10 UTC

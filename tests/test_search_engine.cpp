@@ -362,6 +362,7 @@ int main() {
         assert(!stuck->finished);
         assert(res.size() == 1 && res[0].provider_id == "fast");
         assert(captured.str().find("stuck") != std::string::npos && captured.str().find("budget") != std::string::npos);
+        assert(captured.str().find("queue time") != std::string::npos);  // the budget includes time spent queued
         assert(captured.str().find("Provider fast") == std::string::npos);
 
         // Re-entrancy: stuck is still inside search(); the next search must not call it again.

@@ -378,8 +378,14 @@ utils::Status Database::open(MemoryFallback fallback) {
     // Never fall back to cwd or /tmp: a planted DB there could inject exec lines.
     NEXUS_LOG_WARN(unusable.message() + "; using an in-memory database");
     if (try_open_path(":memory:")) {
+        const utils::Status memory = finish_open(":memory:");
+        if (!memory) {
+            // the DB is closed again: report the original problem, not a stale "using memory" state
+            return utils::Status::error(unusable.message() +
+                                        "; the in-memory fallback failed too: " + memory.message());
+        }
         persistence_ = unusable;
-        return finish_open(":memory:");
+        return memory;
     }
 
     NEXUS_LOG_ERROR("Failed to initialize any SQLite database backend.");
@@ -640,24 +646,6 @@ bool Database::record_usage(const std::string& app_id, const std::string& query_
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_finalize(stmt);
     return ok;
-}
-
-int Database::get_usage_count(const std::string& app_id) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!db_) return 0;
-
-    const char* sql = "SELECT COUNT(*) FROM usage_events WHERE app_id = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return 0;
-
-    sqlite3_bind_text(stmt, 1, app_id.c_str(), -1, SQLITE_TRANSIENT);
-
-    int count = 0;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        count = sqlite3_column_int(stmt, 0);
-    }
-    sqlite3_finalize(stmt);
-    return count;
 }
 
 std::unordered_map<std::string, Database::UsageStat> Database::get_usage_counts(const std::string& query) {

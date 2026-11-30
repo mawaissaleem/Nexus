@@ -121,13 +121,13 @@ int main() {
         assert(!core::dispatch_action(*r, {hist_ptr}));  // the binary is missing, so only the hook's record counts
     };
     run_histapp();  // off: nothing written
-    assert(db->get_usage_count("histapp") == 0);
+    assert(db->get_usage_counts("histapp").empty());
     hist_on = true;
     run_histapp();  // on
-    assert(db->get_usage_count("histapp") == 1);
+    assert(db->get_usage_counts("histapp").at("histapp").count == 1);
     hist_on = false;
     run_histapp();  // switched off again at runtime
-    assert(db->get_usage_count("histapp") == 1);
+    assert(db->get_usage_counts("histapp").at("histapp").count == 1);
     // query_history is written next to usage_events: clearing reports both
     index::Database::ClearedHistory cleared;
     assert(db->clear_history(cleared));
