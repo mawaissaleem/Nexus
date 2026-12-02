@@ -131,6 +131,17 @@ int main() {
         const auto argv = nexus::core::Executor::parse_desktop_exec(entry->target);
         assert(argv && *argv == words);
     }
+    // A malformed aliases file is reported on stderr before the command does its work.
+    {
+        const fs::path bad_file = root / "bad_aliases.json";
+        std::ofstream(bad_file) << "{ not json";
+        nexus::core::AliasManager bad(bad_file.string());
+        const Run listed = run({"alias", "list"}, config, bad);
+        assert(has(listed.err, bad.load_status().message()));
+        assert(has(listed.err, "bad_aliases.json"));
+        const Run fine = run({"alias", "list"}, config, aliases);
+        assert(fine.err.empty());
+    }
     r = run({"alias", "list"}, config, aliases);
     assert(r.rc == 0 && has(r.out, " - gh -> https://github.com") && has(r.out, " - up -> >sudo apt update"));
     r = run({"alias", "remove", "gh"}, config, aliases);

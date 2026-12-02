@@ -30,6 +30,13 @@ std::string get_icon_for_type(core::AliasType type) {
 std::optional<std::string> resolve_target(const core::AliasEntry& alias) {
     if (alias.type == core::AliasType::Shell) return alias.target;
 
+    // `nexus alias add x "~/My Dir/app"` stores the path quoted, so the `~` is not leading. Splice the home in front.
+    if (alias.type == core::AliasType::Command && alias.target.rfind("\"~/", 0) == 0) {
+        const auto home = utils::expand_home("~");
+        if (!home) return std::nullopt;
+        return core::exec_quoted(*home) + "\"" + alias.target.substr(2);
+    }
+
     const auto expanded = utils::expand_home(alias.target);
     const bool home_expanded = expanded && *expanded != alias.target;
     if (alias.type != core::AliasType::Command || !home_expanded) return expanded;

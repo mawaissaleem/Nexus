@@ -1,3 +1,4 @@
+#include "nexus/core/alias_manager.hpp"
 #include "nexus/core/executor.hpp"
 #include "nexus/providers/plugin_protocol.hpp"
 #include "nexus/utils/json.hpp"
@@ -222,6 +223,8 @@ static void test_exec_round_trip() {
     }
     // $ and backtick are escaped (a round trip alone can't see this: the parser tolerates them bare).
     assert(argv_to_exec_line({"a$`"}) == "\"a\\\\$\\\\`\"");
+    // Alias targets and plugin results share one quoting helper.
+    assert(argv_to_exec_line({"a$`\"b\\%"}) == core::exec_quoted("a$`\"b\\%"));
     // And through a decoded result.
     Manifest m = test_manifest_obj({core::ActionKind::Launch});
     auto d = decode_line(results_line(1, item("launch", ",\"argv\":[\"echo\",\"a b\",\"%f\",\"$HOME\"]")), m, 1);

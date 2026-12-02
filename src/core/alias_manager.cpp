@@ -18,8 +18,9 @@ std::string exec_quoted(std::string_view text) {
     for (const char c : text) {
         if (c == '\\') {
             out += "\\\\\\\\";
-        } else if (c == '"') {
-            out += "\\\"";
+        } else if (c == '"' || c == '`' || c == '$') {
+            out += "\\\\";
+            out += c;
         } else if (c == '%') {
             out += "%%";
         } else {

@@ -253,7 +253,17 @@ int main() {
         r = run("oddhomerec", "~/nexus-fake-rec x");
         CHECK_EQ(r.first, true);
         CHECK_EQ(r.second, std::string("[x]"));
+        // A quoted `~/` word (as `nexus alias add` stores a path with spaces) still gets the home spliced in.
+        fs::create_directories(odd_home / "My Dir");
+        fs::copy_file(dir / "nexus-fake-rec", odd_home / "My Dir" / "nexus-fake-rec");
+        r = run("quotedtilde", "\"~/My Dir/nexus-fake-rec\" arg");
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, std::string("[arg]"));
         setenv("HOME", dir.c_str(), 1);
+        fs::create_directories(dir / "My Dir");
+        fs::copy_file(dir / "nexus-fake-rec", dir / "My Dir" / "nexus-fake-rec");
+        r = run("quotedtilde2", "\"~/My Dir/nexus-fake-rec\" arg");
+        CHECK_EQ(r.second, std::string("[arg]"));
 
         // File and Directory aliases hand xdg-open the absolute expanded path (a fake xdg-open records it).
         fs::copy_file(dir / "nexus-fake-rec", dir / "xdg-open");

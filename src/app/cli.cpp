@@ -121,6 +121,8 @@ std::string join_alias_target(const Args& args) {
 }
 
 int run_alias(const Args& args, core::AliasManager& aliases, std::ostream& out, std::ostream& err) {
+    // A bad aliases file is otherwise only in the log; a following add or remove may replace it.
+    if (!aliases.load_status()) err << aliases.load_status().message() << '\n';
     const std::string sub = args.size() >= 2 ? args[1] : "";
     if (sub == "add" && args.size() >= 4) {
         const std::string target = join_alias_target(args);

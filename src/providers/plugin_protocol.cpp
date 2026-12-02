@@ -1,4 +1,5 @@
 #include "nexus/providers/plugin_protocol.hpp"
+#include "nexus/core/alias_manager.hpp"
 #include "nexus/utils/json.hpp"
 
 #include <algorithm>
@@ -215,17 +216,7 @@ std::string argv_to_exec_line(const std::vector<std::string>& argv) {
     std::string line;
     for (const std::string& a : argv) {
         if (!line.empty()) line += ' ';
-        line += '"';
-        for (char c : a) {
-            // Quoting level escapes " ` $ \ with a backslash; the string level then doubles every backslash.
-            if (c == '\\') line += "\\\\\\\\";
-            else if (c == '"' || c == '`' || c == '$') {
-                line += "\\\\";
-                line += c;
-            } else if (c == '%') line += "%%";
-            else line += c;
-        }
-        line += '"';
+        line += core::exec_quoted(a);
     }
     return line;
 }

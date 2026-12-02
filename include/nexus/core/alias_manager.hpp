@@ -26,8 +26,8 @@ struct AliasEntry {
     std::vector<std::pair<std::string, utils::JsonValue>> extra{};
 };
 
-// One literal word of an Exec-style command line. A backslash is doubled twice: the string-escape pass and the
-// quote pass each strip one.
+// One literal word of an Exec-style command line. Each escaped character carries two backslashes: the string-escape
+// pass and the quote pass each strip one.
 std::string exec_quoted(std::string_view text);
 
 class AliasManager {
