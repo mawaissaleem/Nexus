@@ -2,10 +2,15 @@
 #include "check.hpp"
 #include <atomic>
 #include <cassert>
+#include <clocale>
+#include <cwctype>
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 // Counts every heap allocation so a test can assert that a code path makes none.
 static std::atomic<size_t> g_allocations{0};
@@ -105,6 +110,99 @@ int main() {
         assert(lower.matched && mixed.matched);
         CHECK_EQ(lower.score, mixed.score);
         assert(lower.matched_indices == mixed.matched_indices);
+    }
+
+    // Unicode case folding: Latin-1, Greek (incl. final sigma and accents), Cyrillic, mixed with ASCII
+    {
+        assert(FuzzyMatcher::match("über", "Über").score >= 1000.0);
+        assert(FuzzyMatcher::match("Über", "über").score >= 1000.0);
+        assert(FuzzyMatcher::match("ελλάδα", "Ελλάδα").score >= 1000.0);
+        assert(FuzzyMatcher::match("ΕΛΛΆΔΑ", "ελλάδα").score >= 1000.0);
+        assert(FuzzyMatcher::match("σ", "ς").matched);
+        assert(FuzzyMatcher::match("привет", "Привет").score >= 1000.0);
+        assert(FuzzyMatcher::match("ёж", "Ёж").score >= 1000.0);
+        assert(FuzzyMatcher::match("ž", "Ž").matched);
+        assert(FuzzyMatcher::iequals("ÀÉÎ", "àéî"));
+        assert(FuzzyMatcher::istarts_with("Привет мир", "ПРИВЕТ"));
+        assert(FuzzyMatcher::icontains("Grüße Über", "ÜBER"));
+        CHECK_EQ(FuzzyMatcher::to_lower("ÜBER Привет ΕΛΛΆΔΑ Ž"), std::string("über привет ελλάδα ž"));
+        // Multiplication sign is not a capital letter and does not fold.
+        assert(!FuzzyMatcher::match("÷", "×").matched);
+        // Mixed ASCII / UTF-8 title: substring hit, indices count characters
+        const auto res = FuzzyMatcher::match("über", "Café Über Alles");
+        assert(res.matched);
+        assert((res.matched_indices == std::vector<size_t>{5, 6, 7, 8}));
+        // Length-based score terms count characters: same shape, same score as the ASCII twin
+        CHECK_EQ(FuzzyMatcher::match("при", "Привет").score, FuzzyMatcher::match("pri", "Privet").score);
+        CHECK_EQ(FuzzyMatcher::match("пвт", "Привет").score, FuzzyMatcher::match("pvt", "Privet").score);
+    }
+
+    // Indices of a fuzzy hit in multi-byte text are character positions, never byte offsets
+    {
+        const auto res = FuzzyMatcher::match("пвт", "Привет");
+        assert(res.matched);
+        assert((res.matched_indices == std::vector<size_t>{0, 3, 5}));
+    }
+
+    // Letters outside Russian and modern Greek fold too: Ukrainian, Kazakh, Mongolian, Romanian, archaic Greek
+    {
+        assert(FuzzyMatcher::match("ґанок", "Ґанок").score >= 1000.0);
+        assert(FuzzyMatcher::match("өглөө", "Өглөө").score >= 1000.0);
+        assert(FuzzyMatcher::match("қазақ", "Қазақ").score >= 1000.0);
+        assert(FuzzyMatcher::match("ӂ", "Ӂ").matched);
+        assert(FuzzyMatcher::match("ștefan", "Ștefan").score >= 1000.0);
+        assert(FuzzyMatcher::match("ͷ", "Ͷ").matched);
+    }
+
+    // Final sigma is a lowercase letter, not a camelCase boundary: scores like its Latin twin
+    {
+        assert(!FuzzyMatcher::is_acronym_match("εσ", "Ελλάδες"));
+        assert(!FuzzyMatcher::is_acronym_match("ex", "Elladex"));
+        CHECK_EQ(FuzzyMatcher::match("ελς", "Ελλάδες").score, FuzzyMatcher::match("elx", "Elladex").score);
+    }
+
+    // Folding agrees with the C library's lowercase mapping for every 2-byte character, except the few that would
+    // change length or turn into ASCII; it never changes byte length, is idempotent and never yields ASCII.
+    {
+        const auto utf8 = [](char32_t cp) {
+            std::string out;
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            return out;
+        };
+        const std::string saved_locale = std::setlocale(LC_ALL, nullptr);
+        const bool have_utf8_locale = std::setlocale(LC_ALL, "C.UTF-8") != nullptr;
+        const std::set<char32_t> not_like_libc = {0x130, 0x23A, 0x23E, 0x3C2};
+        for (char32_t cp = 0x80; cp < 0x800; ++cp) {
+            const std::string original = utf8(cp);
+            const std::string lowered = FuzzyMatcher::to_lower(original);
+            assert(lowered.size() == original.size());
+            assert(static_cast<unsigned char>(lowered[0]) >= 0x80);
+            CHECK_EQ(FuzzyMatcher::to_lower(lowered), lowered);
+            if (have_utf8_locale && !not_like_libc.contains(cp)) {
+                const auto expected = static_cast<char32_t>(std::towlower(static_cast<wint_t>(cp)));
+                CHECK_EQ(lowered, utf8(expected));
+            }
+        }
+        std::setlocale(LC_ALL, saved_locale.c_str());
+    }
+
+    // Invalid UTF-8 never crashes and never matches a partial sequence
+    {
+        // Lead byte of 'ü' (C3 BC) alone must not match inside 'Ü' (C3 9C)
+        assert(!FuzzyMatcher::match("\xC3", "\xC3\x9C").matched);
+        assert(!FuzzyMatcher::match("\x9C", "\xC3\x9C").matched);
+        assert(!FuzzyMatcher::icontains("\xC3\x9C", "\x9C"));
+        assert(!FuzzyMatcher::match("\xFF\xFE", "\xFF\xFE").matched);
+        // Truncated, overlong and surrogate sequences are plain invalid bytes
+        for (const char* bad : {"ab\xE2\x82", "\xC0\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\x80\x80"}) {
+            assert(!FuzzyMatcher::match("x\xE2", bad).matched);
+            FuzzyMatcher::match("ab", bad);
+            FuzzyMatcher::is_acronym_match("ab", bad);
+            CHECK_EQ(FuzzyMatcher::to_lower(bad), std::string(bad));
+        }
+        // Valid text next to a bad byte still matches
+        assert(FuzzyMatcher::match("über", "x\xFF Über").matched);
     }
 
     // Non-matching query and candidate, both longer than the small-string buffer, cost no heap allocation.

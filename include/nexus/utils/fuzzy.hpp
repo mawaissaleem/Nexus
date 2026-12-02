@@ -16,7 +16,8 @@ struct FuzzyMatchResult {
 class FuzzyMatcher {
 public:
     // Match pattern against target string.
-    // Returns match status, calculated score, and character positions matched.
+    // Returns match status, calculated score, and matched positions as character (code point) indices, not bytes.
+    // Case is folded for every 1- and 2-byte letter (Latin, Greek, Cyrillic, Armenian); invalid UTF-8 never matches.
     // Callers that only rank candidates pass want_indices=false to skip the index vector allocation.
     static FuzzyMatchResult match(std::string_view pattern, std::string_view target, bool want_indices = true);
 

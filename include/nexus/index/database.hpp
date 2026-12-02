@@ -40,7 +40,7 @@ public:
     std::vector<DesktopEntry> load_applications();
 
     // replace_files swaps the whole file table in one transaction, holding the DB mutex only for it. find_files
-    // returns rows whose name holds `pattern`'s UTF-8 characters in order, ASCII-only case folding like FuzzyMatcher
+    // returns rows whose name holds `pattern`'s UTF-8 characters in order, the same case folding as FuzzyMatcher
     // (the caller scores them), minus byte-level matches that would split a multi-byte character.
     bool replace_files(const std::vector<FileEntry>& entries);
     std::vector<FileEntry> find_files(const std::string& pattern);

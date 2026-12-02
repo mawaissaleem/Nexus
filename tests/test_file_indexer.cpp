@@ -87,10 +87,10 @@ int main() {
     assert(has_title(search(provider, "file rsmé"), "résumé.txt"));
     assert(has_title(search(provider, "file Über"), "Über.pdf"));
     assert(has_title(search(provider, "file Üpdf"), "Über.pdf"));
-    // Case folding is ASCII-only, exactly like FuzzyMatcher: "über" does not find "Über".
-    assert(!utils::FuzzyMatcher::match("über", "Über.pdf").matched);
-    assert(search(provider, "file über").empty());
-    assert(has_title(search(provider, "file RÉSUMÉ"), "résumé.txt") == false);
+    // Case folding covers Latin-1 like FuzzyMatcher: "über" finds "Über", "RÉSUMÉ" finds "résumé".
+    assert(utils::FuzzyMatcher::match("über", "Über.pdf").matched);
+    assert(has_title(search(provider, "file über"), "Über.pdf"));
+    assert(has_title(search(provider, "file RÉSUMÉ"), "résumé.txt"));
 
     // Depth 0 = direct children only.
     index::FileIndexOptions shallow = opts;
