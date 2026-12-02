@@ -17,7 +17,8 @@ class FuzzyMatcher {
 public:
     // Match pattern against target string.
     // Returns match status, calculated score, and character positions matched.
-    static FuzzyMatchResult match(std::string_view pattern, std::string_view target);
+    // Callers that only rank candidates pass want_indices=false to skip the index vector allocation.
+    static FuzzyMatchResult match(std::string_view pattern, std::string_view target, bool want_indices = true);
 
     // Helper: checks if target contains query as acronym (e.g., "vsc" in "Visual Studio Code")
     static bool is_acronym_match(std::string_view pattern, std::string_view target);

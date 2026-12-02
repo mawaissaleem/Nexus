@@ -57,21 +57,20 @@ std::vector<core::SearchResult> FileProvider::search(const core::Query& query, c
 
     struct Scored {
         double score;
-        utils::FuzzyMatchResult match;
         index::FileEntry entry;
     };
     std::vector<Scored> scored;
 
     for (auto& entry : db_->find_files(term)) {
         if (cancel_token.load()) return {};
-        auto match = utils::FuzzyMatcher::match(term, entry.name);
+        auto match = utils::FuzzyMatcher::match(term, entry.name, false);
         if (!match.matched) continue;
 
         // Search roots outrank everything; directories get a small boost over plain files.
         double boost = 300.0;
         if (entry.is_dir) boost += 40.0;
         if (entry.is_root) boost = 400.0;
-        scored.push_back({match.score + boost, std::move(match), std::move(entry)});
+        scored.push_back({match.score + boost, std::move(entry)});
     }
 
     const size_t top = std::min<size_t>(scored.size(), 10);
@@ -91,7 +90,8 @@ std::vector<core::SearchResult> FileProvider::search(const core::Query& query, c
         res.icon = get_icon_for_path(path, s.entry.is_dir);
         res.provider_id = id();
         res.score = s.score;
-        res.matched_indices = std::move(s.match.matched_indices);
+        // Indices were skipped while ranking all candidates; compute them for the few that are shown.
+        res.matched_indices = utils::FuzzyMatcher::match(term, s.entry.name).matched_indices;
         res.execution_payload = s.entry.path;
         res.action_kind = core::ActionKind::Open;
         results.push_back(std::move(res));

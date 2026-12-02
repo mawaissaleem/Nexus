@@ -1,14 +1,24 @@
 #include "nexus/utils/fuzzy.hpp"
 #include <algorithm>
 #include <cctype>
+#include <numeric>
 
 namespace nexus::utils {
+
+namespace {
+
+// Single place that decides how a byte is case-folded; match() compares through it without copying strings.
+char fold(char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+
+bool fold_equal(char a, char b) { return fold(a) == fold(b); }
+
+}  // namespace
 
 std::string FuzzyMatcher::to_lower(std::string_view s) {
     std::string result;
     result.reserve(s.size());
     for (char c : s) {
-        result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        result.push_back(fold(c));
     }
     return result;
 }
@@ -17,34 +27,30 @@ bool FuzzyMatcher::iequals(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) {
         return false;
     }
-    return std::equal(a.begin(), a.end(), b.begin(), [](char c1, char c2) {
-        return std::tolower(static_cast<unsigned char>(c1)) == std::tolower(static_cast<unsigned char>(c2));
-    });
+    return std::equal(a.begin(), a.end(), b.begin(), fold_equal);
 }
 
 bool FuzzyMatcher::istarts_with(std::string_view target, std::string_view prefix) {
     if (prefix.size() > target.size()) {
         return false;
     }
-    return std::equal(prefix.begin(), prefix.end(), target.begin(), [](char c1, char c2) {
-        return std::tolower(static_cast<unsigned char>(c1)) == std::tolower(static_cast<unsigned char>(c2));
-    });
+    return std::equal(prefix.begin(), prefix.end(), target.begin(), fold_equal);
 }
 
 bool FuzzyMatcher::icontains(std::string_view target, std::string_view sub) {
     if (sub.empty()) return true;
     if (sub.size() > target.size()) return false;
 
-    auto it = std::search(target.begin(), target.end(), sub.begin(), sub.end(), [](char c1, char c2) {
-        return std::tolower(static_cast<unsigned char>(c1)) == std::tolower(static_cast<unsigned char>(c2));
-    });
+    auto it = std::search(target.begin(), target.end(), sub.begin(), sub.end(), fold_equal);
     return it != target.end();
 }
 
 bool FuzzyMatcher::is_acronym_match(std::string_view pattern, std::string_view target) {
     if (pattern.empty() || target.empty()) return false;
 
-    std::string acronym;
+    // Reused across calls so a search over many candidates does not allocate per candidate.
+    thread_local std::string acronym;
+    acronym.clear();
     bool in_word = false;
 
     for (size_t i = 0; i < target.size(); ++i) {
@@ -63,17 +69,18 @@ bool FuzzyMatcher::is_acronym_match(std::string_view pattern, std::string_view t
         }
 
         if (is_boundary) {
-            acronym.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            acronym.push_back(fold(c));
         }
 
         in_word = is_word_char;
     }
 
-    std::string pat_lower = to_lower(pattern);
-    return acronym.find(pat_lower) != std::string::npos;
+    const std::string_view acronym_view = acronym;
+    const auto hit = std::search(acronym_view.begin(), acronym_view.end(), pattern.begin(), pattern.end(), fold_equal);
+    return hit != acronym_view.end();
 }
 
-FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view target) {
+FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view target, bool want_indices) {
     FuzzyMatchResult res;
     if (pattern.empty()) {
         res.matched = true;
@@ -90,9 +97,9 @@ FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view 
     if (iequals(pattern, target)) {
         res.matched = true;
         res.score = 1000.0;
-        res.matched_indices.resize(pattern.size());
-        for (size_t i = 0; i < pattern.size(); ++i) {
-            res.matched_indices[i] = i;
+        if (want_indices) {
+            res.matched_indices.resize(pattern.size());
+            std::iota(res.matched_indices.begin(), res.matched_indices.end(), size_t{0});
         }
         return res;
     }
@@ -102,9 +109,9 @@ FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view 
         res.matched = true;
         double ratio = static_cast<double>(pattern.size()) / static_cast<double>(target.size());
         res.score = 600.0 + (150.0 * ratio);
-        res.matched_indices.resize(pattern.size());
-        for (size_t i = 0; i < pattern.size(); ++i) {
-            res.matched_indices[i] = i;
+        if (want_indices) {
+            res.matched_indices.resize(pattern.size());
+            std::iota(res.matched_indices.begin(), res.matched_indices.end(), size_t{0});
         }
         return res;
     }
@@ -113,10 +120,9 @@ FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view 
     bool acronym_hit = is_acronym_match(pattern, target);
 
     // 4. Substring Match check
-    std::string target_lower = to_lower(target);
-    std::string pattern_lower = to_lower(pattern);
-    size_t substr_pos = target_lower.find(pattern_lower);
-    if (substr_pos != std::string::npos) {
+    const auto substr_it = std::search(target.begin(), target.end(), pattern.begin(), pattern.end(), fold_equal);
+    if (substr_it != target.end()) {
+        const auto substr_pos = static_cast<size_t>(substr_it - target.begin());
         res.matched = true;
         double score = 400.0;
         // Word boundary bonus for substring
@@ -125,9 +131,9 @@ FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view 
         }
         double ratio = static_cast<double>(pattern.size()) / static_cast<double>(target.size());
         res.score = score + (50.0 * ratio);
-        res.matched_indices.resize(pattern.size());
-        for (size_t i = 0; i < pattern.size(); ++i) {
-            res.matched_indices[i] = substr_pos + i;
+        if (want_indices) {
+            res.matched_indices.resize(pattern.size());
+            std::iota(res.matched_indices.begin(), res.matched_indices.end(), substr_pos);
         }
         if (acronym_hit) res.score += 50.0;
         return res;
@@ -140,11 +146,8 @@ FuzzyMatchResult FuzzyMatcher::match(std::string_view pattern, std::string_view 
     double score = 0.0;
 
     for (size_t target_idx = 0; target_idx < target.size() && pattern_idx < pattern.size(); ++target_idx) {
-        char p_char = pattern_lower[pattern_idx];
-        char t_char = target_lower[target_idx];
-
-        if (p_char == t_char) {
-            res.matched_indices.push_back(target_idx);
+        if (fold_equal(pattern[pattern_idx], target[target_idx])) {
+            if (want_indices) res.matched_indices.push_back(target_idx);
 
             // Base point for char match
             score += 10.0;

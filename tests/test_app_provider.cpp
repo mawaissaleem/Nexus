@@ -4,7 +4,9 @@
 #include <ctime>
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <sqlite3.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -21,6 +23,20 @@ static const core::SearchResult* find(const std::vector<core::SearchResult>& rs,
     for (const auto& r : rs)
         if (r.id == id) return &r;
     return nullptr;
+}
+
+// Counts usage_events lookups on every connection opened after the hook is installed.
+static std::atomic<int> g_usage_selects{0};
+
+static int count_usage_select(unsigned, void*, void*, void* sql) {
+    const char* text = static_cast<const char*>(sql);
+    if (text && std::strstr(text, "FROM usage_events")) ++g_usage_selects;
+    return 0;
+}
+
+static int install_trace(sqlite3* handle, char**, const sqlite3_api_routines*) {
+    sqlite3_trace_v2(handle, SQLITE_TRACE_STMT, count_usage_select, nullptr);
+    return SQLITE_OK;
 }
 
 // Puts an env var back to its saved value, or removes it if it was unset.
@@ -57,8 +73,11 @@ int main() {
     write_desktop(dir, "nomatch", "Delta");
     write_desktop(dir, "interm", "frobnicate", "Terminal=true\n");
 
+    sqlite3_auto_extension(reinterpret_cast<void (*)()>(install_trace));
     auto db = std::make_shared<index::Database>((root / "nexus.db").string());
     assert(db->open());
+    // Trace only this one connection
+    sqlite3_reset_auto_extension();
     auto indexer = std::make_shared<index::AppIndexer>(db);
     assert(indexer->rebuild_index() >= 5);  // host snap/flatpak dirs may add more
     providers::ApplicationProvider provider(indexer, db);
@@ -99,6 +118,13 @@ int main() {
     // Unrelated query: "frobnicate"/"frob" launches don't boost for a query that shares no prefix
     results = provider.search(core::Query("nicate"), cancel);
     assert(find(results, "byname") && find(results, "byname")->usage_count == 0);
+
+    // No app matches: the usage table is not queried at all; a match queries it once
+    const int selects_before = g_usage_selects.load();
+    assert(provider.search(core::Query("qqzzxx"), cancel).empty());
+    assert(g_usage_selects.load() == selects_before);
+    assert(!provider.search(core::Query("frobnicate"), cancel).empty());
+    assert(g_usage_selects.load() == selects_before + 1);
 
     // Non-general mode and cancelled token yield nothing
     assert(provider.search(core::Query("> frobnicate", ">"), cancel).empty());

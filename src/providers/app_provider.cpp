@@ -29,9 +29,6 @@ std::vector<core::SearchResult> ApplicationProvider::search(const core::Query& q
     }
 
     auto apps = indexer_->get_applications();
-    // One usage query per search, not one per matched app. Counts only launches from similar queries.
-    std::unordered_map<std::string, index::Database::UsageStat> usage_counts;
-    if (db_ && db_->is_open()) usage_counts = db_->get_usage_counts(search_term);
 
     for (const auto& app : *apps) {
         if (cancel_token.load()) {
@@ -81,13 +78,22 @@ std::vector<core::SearchResult> ApplicationProvider::search(const core::Query& q
             res.terminal = app.terminal;
             res.query = query.text();
 
-            if (auto it = usage_counts.find(app.id); it != usage_counts.end() && it->second.count > 0) {
-                res.usage_count = it->second.count;
-                res.last_used = it->second.last_used;
-            }
-
             res.metadata["desktop_file"] = app.desktop_file;
             results.push_back(std::move(res));
+        }
+    }
+
+    // One usage query per search, and none when nothing matched. Counts only launches from similar queries.
+    if (results.empty() || !db_ || !db_->is_open()) {
+        return results;
+    }
+
+    const auto usage_counts = db_->get_usage_counts(search_term);
+    for (auto& res : results) {
+        const auto it = usage_counts.find(res.id);
+        if (it != usage_counts.end() && it->second.count > 0) {
+            res.usage_count = it->second.count;
+            res.last_used = it->second.last_used;
         }
     }
 
