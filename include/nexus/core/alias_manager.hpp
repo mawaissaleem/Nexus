@@ -1,8 +1,10 @@
 #pragma once
 
+#include "nexus/utils/json.hpp"
 #include "nexus/utils/status.hpp"
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <mutex>
 
@@ -20,6 +22,8 @@ struct AliasEntry {
     std::string name;    // Nickname (e.g. "gh", "music", "docs")
     std::string target;  // Target link, path, or command
     AliasType type{AliasType::Command};
+    // Fields of the file entry Nexus does not use (e.g. "comment"), written back unchanged on save.
+    std::vector<std::pair<std::string, utils::JsonValue>> extra{};
 };
 
 // One literal word of an Exec-style command line. A backslash is doubled twice: the string-escape pass and the
@@ -42,6 +46,9 @@ public:
     std::vector<AliasEntry> get_aliases() const;
     utils::Status add_alias(const std::string& name, const std::string& target);
     utils::Status remove_alias(const std::string& name);
+    // Renames `old_name` to `new_name` with `target` in one save; on a failed save the old alias stays as it was.
+    // An existing alias already called `new_name` is replaced.
+    utils::Status rename_alias(const std::string& old_name, const std::string& new_name, const std::string& target);
 
     static AliasType detect_type(std::string_view target);
 

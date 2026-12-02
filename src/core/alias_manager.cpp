@@ -30,6 +30,46 @@ std::string exec_quoted(std::string_view text) {
     return out;
 }
 
+namespace {
+
+// Compact JSON text of a value, for the entry fields Nexus only carries along.
+void write_json(std::ostream& out, const utils::JsonValue& value) {
+    using Type = utils::JsonValue::Type;
+    switch (value.type) {
+        case Type::Null:
+            out << "null";
+            break;
+        case Type::Bool:
+            out << (value.boolean ? "true" : "false");
+            break;
+        case Type::Number:
+            out << value.string;
+            break;
+        case Type::String:
+            out << utils::json_quote(value.string);
+            break;
+        case Type::Array:
+            out << "[";
+            for (size_t i = 0; i < value.array.size(); ++i) {
+                if (i > 0) out << ", ";
+                write_json(out, value.array[i]);
+            }
+            out << "]";
+            break;
+        case Type::Object:
+            out << "{";
+            for (size_t i = 0; i < value.object.size(); ++i) {
+                if (i > 0) out << ", ";
+                out << utils::json_quote(value.object[i].first) << ": ";
+                write_json(out, value.object[i].second);
+            }
+            out << "}";
+            break;
+    }
+}
+
+}  // namespace
+
 AliasType AliasManager::detect_type(std::string_view target) {
     if (!target.empty() && target.front() == '>') return AliasType::Shell;
     for (const std::string_view prefix : {"http://", "https://", "www."}) {
@@ -129,6 +169,9 @@ utils::Status AliasManager::load(const std::string& custom_path) {
         entry.name = name->string;
         entry.target = target->string;
         entry.type = detect_type(entry.target);
+        for (const auto& [key, value] : item.object) {
+            if (key != "name" && key != "target") entry.extra.emplace_back(key, value);
+        }
         loaded.push_back(std::move(entry));
     }
 
@@ -163,7 +206,12 @@ utils::Status AliasManager::save() {
     for (size_t i = 0; i < aliases_.size(); ++i) {
         out << "  {\n";
         out << "    \"name\": " << utils::json_quote(aliases_[i].name) << ",\n";
-        out << "    \"target\": " << utils::json_quote(aliases_[i].target) << "\n";
+        out << "    \"target\": " << utils::json_quote(aliases_[i].target);
+        for (const auto& [key, value] : aliases_[i].extra) {
+            out << ",\n    " << utils::json_quote(key) << ": ";
+            write_json(out, value);
+        }
+        out << "\n";
         out << "  }";
         if (i + 1 < aliases_.size()) {
             out << ",";
@@ -217,6 +265,30 @@ utils::Status AliasManager::remove_alias(const std::string& name) {
         } else {
             return utils::Status::error("there is no alias named \"" + name + "\"");
         }
+    }
+    return save_or_restore(std::move(before));
+}
+
+utils::Status AliasManager::rename_alias(const std::string& old_name, const std::string& new_name,
+                                         const std::string& target) {
+    if (new_name.empty() || target.empty()) return utils::Status::error("an alias needs both a name and a target");
+
+    std::vector<AliasEntry> before;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        before = aliases_;
+        auto has_old_name = [&](const AliasEntry& a) { return a.name == old_name; };
+        if (std::none_of(aliases_.begin(), aliases_.end(), has_old_name)) {
+            return utils::Status::error("there is no alias named \"" + old_name + "\"");
+        }
+
+        // Replace any other alias that already used the new name, as add_alias does.
+        if (new_name != old_name) std::erase_if(aliases_, [&](const AliasEntry& a) { return a.name == new_name; });
+
+        auto old_it = std::find_if(aliases_.begin(), aliases_.end(), has_old_name);
+        old_it->name = new_name;
+        old_it->target = target;
+        old_it->type = detect_type(target);
     }
     return save_or_restore(std::move(before));
 }

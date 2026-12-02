@@ -478,6 +478,16 @@ int main() {
         assert(!rollback.remove_alias("gh"));
         CHECK_EQ(rollback.get_aliases().size(), default_count);
 
+        // A failed rename leaves exactly the old alias; the others are untouched.
+        assert(!rollback.rename_alias("gh", "github", "https://github.example"));
+        bool old_kept = false;
+        for (const auto& a : rollback.get_aliases()) {
+            assert(a.name != "github");
+            if (a.name == "gh") old_kept = a.target == "https://github.com";
+        }
+        assert(old_kept);
+        CHECK_EQ(rollback.get_aliases().size(), default_count);
+
         // No default alias depends on where Nexus was started.
         for (const auto& a : rollback.get_aliases()) assert(a.name != "nexus");
 
@@ -507,6 +517,59 @@ int main() {
         assert(has(mixed.load_status(), "1 entry "));
         assert(has(mixed.load_status(), "the readable aliases"));
         assert(fs::exists(mixed_file.string() + ".malformed"));
+
+        // A rename is one save: the old name is gone, the target is new, the file holds exactly that.
+        const fs::path rename_file = dir / "rename.json";
+        std::ofstream(rename_file) << "[{\"name\": \"a\", \"target\": \"https://a.example\"},"
+                                      " {\"name\": \"b\", \"target\": \"https://b.example\"}]\n";
+        AliasManager renamer(rename_file.string());
+        assert(!renamer.rename_alias("missing", "c", "https://c.example"));
+        assert(renamer.rename_alias("a", "b", "https://c.example"));  // replaces the alias already named b
+        const AliasManager renamed(rename_file.string());
+        const std::vector<AliasEntry> after_rename = renamed.get_aliases();
+        CHECK_EQ(after_rename.size(), size_t(1));
+        CHECK_EQ(after_rename[0].name, std::string("b"));
+        CHECK_EQ(after_rename[0].target, std::string("https://c.example"));
+
+        // A rename whose save fails leaves the existing file byte for byte, and memory with the old alias.
+        std::ofstream(rename_file) << "[{\"name\": \"a\", \"target\": \"https://a.example\"},"
+                                      " {\"name\": \"b\", \"target\": \"https://b.example\"}]\n";
+        AliasManager failing_rename(rename_file.string());
+        const std::string rename_before = read_all(rename_file);
+        signal(SIGXFSZ, SIG_IGN);
+        setrlimit(RLIMIT_FSIZE, &tiny);
+        const auto rename_failed = failing_rename.rename_alias("a", "a2", "https://a2.example");
+        setrlimit(RLIMIT_FSIZE, &old_limit);
+        signal(SIGXFSZ, SIG_DFL);
+        assert(!rename_failed && has(rename_failed, "File too large"));
+        CHECK_EQ(read_all(rename_file), rename_before);
+        const std::vector<AliasEntry> kept_names = failing_rename.get_aliases();
+        CHECK_EQ(kept_names.size(), size_t(2));
+        CHECK_EQ(kept_names[0].name, std::string("a"));
+        CHECK_EQ(kept_names[0].target, std::string("https://a.example"));
+        CHECK_EQ(kept_names[1].name, std::string("b"));
+
+        // Fields Nexus does not use survive add, rename and remove of other entries.
+        const fs::path extra_file = dir / "extra.json";
+        // The comment needs escaping on the way back out: a quote, a backslash, a tab, a control char, non-ASCII.
+        std::ofstream(extra_file) << R"([{"name": "a", "target": "https://a.example", "comment": "say \"hi\" \\ )"
+                                     R"(\t \u0001 é", "tags": [1, true, null, {"k": "v"}]},)"
+                                     R"( {"name": "b", "target": "https://b.example"}])"
+                                  << "\n";
+        AliasManager extras(extra_file.string());
+        assert(extras.add_alias("c", "https://c.example"));
+        assert(extras.remove_alias("b"));
+        assert(extras.rename_alias("a", "a2", "https://a2.example"));
+        const AliasManager reloaded(extra_file.string());
+        const std::vector<AliasEntry> after_edits = reloaded.get_aliases();
+        CHECK_EQ(after_edits.size(), size_t(2));
+        const AliasEntry& kept = after_edits[0];
+        CHECK_EQ(kept.name, std::string("a2"));
+        CHECK_EQ(kept.extra.size(), size_t(2));
+        CHECK_EQ(kept.extra[0].first, std::string("comment"));
+        CHECK_EQ(kept.extra[0].second.string, std::string("say \"hi\" \\ \t \x01 \xc3\xa9"));
+        CHECK_EQ(kept.extra[1].second.array.size(), size_t(4));
+        CHECK_EQ(kept.extra[1].second.array[3].find("k")->string, std::string("v"));
 
         fs::remove_all(dir);
     }

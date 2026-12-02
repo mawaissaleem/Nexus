@@ -14,15 +14,25 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QTimer>
 #include <cassert>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace nexus;
 namespace fs = std::filesystem;
+
+static std::string read_all(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
 
 // The dialog's widgets by their accessible name, or by their label for check boxes and buttons.
 template <typename Widget> static Widget* find_named(QWidget& parent, const QString& name) {
@@ -191,6 +201,55 @@ int main(int argc, char** argv) {
 
     CHECK_EQ(rebuilds, 0);
     CHECK_EQ(stuck_changed, 0);
+
+    // Renaming an alias whose save fails keeps the old alias, in the file and in the list. The file-size limit
+    // lets a one-alias file be written but not a two-alias one, so a remove-then-add rename would lose "a".
+    const fs::path rename_file = dir / "rename_aliases.json";
+    std::ofstream(rename_file) << "[{\"name\": \"a\", \"target\": \"https://a.example\"},"
+                                  " {\"name\": \"b\", \"target\": \"https://b.example\"}]\n";
+    core::AliasManager renamed(rename_file.string());
+    assert(renamed.save());  // the file in the layout save() writes, so its size is what a two-alias save needs
+    const std::string rename_before = read_all(rename_file);
+    ui::SettingsDialog rename_dialog(config, renamed, theme, ui::SettingsHooks{});
+    auto* alias_table = find_named<QTableWidget>(rename_dialog, "Aliases");
+    auto* edit_alias = find_labelled<QPushButton>(rename_dialog, "Edit Selected");
+    assert(alias_table && edit_alias);
+    CHECK_EQ(alias_table->item(0, 0)->text().toStdString(), std::string("a"));
+    alias_table->setCurrentCell(0, 0);
+
+    // Type the new name into the edit dialog and save it, then read the warning that follows.
+    shown.clear();
+    QTimer rename_answer;
+    QObject::connect(&rename_answer, &QTimer::timeout, [&] {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+            shown = box->text();
+            box->done(QMessageBox::Ok);
+            return;
+        }
+        auto* editor = qobject_cast<ui::AliasEditDialog*>(modal);
+        if (editor == nullptr) return;
+        for (auto* field : editor->findChildren<QLineEdit*>()) {
+            if (field->text() == "a") field->setText("a2");
+        }
+        editor->accept();
+    });
+    signal(SIGXFSZ, SIG_IGN);
+    rlimit old_limit{};
+    getrlimit(RLIMIT_FSIZE, &old_limit);
+    rlimit limited = old_limit;
+    limited.rlim_cur = rename_before.size() - 5;
+    setrlimit(RLIMIT_FSIZE, &limited);
+    rename_answer.start(10);
+    edit_alias->click();
+    rename_answer.stop();
+    setrlimit(RLIMIT_FSIZE, &old_limit);
+    signal(SIGXFSZ, SIG_DFL);
+    assert(shown.contains("File too large"));
+    CHECK_EQ(read_all(rename_file), rename_before);
+    CHECK_EQ(alias_table->rowCount(), 2);
+    CHECK_EQ(alias_table->item(0, 0)->text().toStdString(), std::string("a"));
+    CHECK_EQ(alias_table->item(1, 0)->text().toStdString(), std::string("b"));
 
     fs::remove_all(dir);
     return 0;

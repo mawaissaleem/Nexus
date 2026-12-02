@@ -897,11 +897,14 @@ void SettingsDialog::on_edit_alias() {
 
     AliasEditDialog dlg(palette_, this, current_name, current_target);
     if (dlg.exec() == QDialog::Accepted) {
+        const std::string new_name = dlg.name().toStdString();
+        const std::string target = dlg.target().toStdString();
+        utils::Status status;
         if (dlg.name() != current_name) {
-            // add_alias below rewrites the whole file, so its Status covers a failed save here too.
-            static_cast<void>(aliases_.remove_alias(current_name.toStdString()));
+            status = aliases_.rename_alias(current_name.toStdString(), new_name, target);
+        } else {
+            status = aliases_.add_alias(new_name, target);
         }
-        const utils::Status status = aliases_.add_alias(dlg.name().toStdString(), dlg.target().toStdString());
         if (!status) warn_failed("Failed to Save Alias", status);
         reload_aliases();
         emit settings_changed();
