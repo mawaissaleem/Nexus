@@ -17,6 +17,11 @@ struct RankingWeights {
     double prefix_match{250.0};
     double provider_relevance_weight{400.0};
     double token_match{50.0};
+    // Acronym hit ("vsc" -> Visual Studio Code) with usage, i.e. launched from a query that is a prefix of this one
+    // or starts with it: lifted by up to learned_match, reached on a log scale at learned_full_uses launches.
+    // rank() keeps the lift below the lowest score an exact title can get, so exact titles still win.
+    double learned_match{400.0};
+    double learned_full_uses{10.0};
     double usage_boost{5.0};
     // Added on top of the usage boost for apps launched from a similar query: recency_boost at
     // "just used", halving every recency_half_life_days.

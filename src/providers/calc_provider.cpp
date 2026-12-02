@@ -310,6 +310,7 @@ std::vector<core::SearchResult> CalculatorProvider::search(const core::Query& qu
     res.icon = "accessories-calculator";
     res.provider_id = id();
     res.score = prefixed ? 1000.0 : 750.0;
+    res.direct_answer = true;
     res.execution_payload = result_str;
     res.action_kind = core::ActionKind::Copy;
 

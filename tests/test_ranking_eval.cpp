@@ -90,13 +90,30 @@ int main() {
          .query = "vsc",
          .apps = {{"code", "Visual Studio Code"}, {"vinagre", "Vinagre Remote Desktop Client"}},
          .expected_top = "code"},
-        // The user keeps picking VS Code for "vsc"; a never-used prefix hit still wins by
-        // the +250 prefix boost against ~15 points of usage. Query-conditioned usage was meant to fix it.
+        // The user keeps picking VS Code for "vsc", so it beats a never-used prefix hit.
         {.name = "repeatedly chosen acronym beats never-used prefix hit",
          .query = "vsc",
          .apps = {{"code", "Visual Studio Code", 20}, {"vscan", "Vscan Tool"}},
-         .expected_top = "code",
-         .known_failure = true},
+         .expected_top = "code"},
+        // CamelCase word starts count as acronym letters, so the habit lifts "GitKraken" for "gk" too.
+        {.name = "repeatedly chosen camelCase acronym beats never-used prefix hit",
+         .query = "gk",
+         .apps = {{"gitkraken", "GitKraken", 20}, {"gkrellm", "GKrellM"}},
+         .expected_top = "gitkraken"},
+        // No overcorrection: without any history, a prefix hit still beats an acronym hit.
+        {.name = "never-used acronym hit loses to never-used prefix hit",
+         .query = "vsc",
+         .apps = {{"code", "Visual Studio Code"}, {"vscan", "Vscan Tool"}},
+         .expected_top = "vscan"},
+        // One launch is not a habit yet: the acronym lift grows with use.
+        {.name = "acronym used once loses to never-used prefix hit",
+         .query = "vsc",
+         .apps = {{"code", "Visual Studio Code", 1}, {"vscan", "Vscan Tool"}},
+         .expected_top = "vscan"},
+        {.name = "acronym used once loses to prefix hit used 50 times",
+         .query = "vsc",
+         .apps = {{"code", "Visual Studio Code", 1}, {"vscan", "Vscan Tool", 50}},
+         .expected_top = "vscan"},
         {.name = "more-used of two same-named apps wins",
          .query = "terminal",
          .apps = {{"gnome-terminal", "Terminal"}, {"xfce4-terminal", "Terminal", 40}},
@@ -109,13 +126,10 @@ int main() {
          .query = "gimp",
          .apps = {{"gimp", "GIMP", 1}, {"glimpse", "Glimpse", 1000}},
          .expected_top = "gimp"},
-        // The calculator answers directly. Its title is the result ("4"), so it never gets a lexical
-        // boost and its 750 raw score is worth only 120 points: any app whose title contains the expression wins.
         {.name = "inline arithmetic result beats app containing the expression",
          .query = "2+2",
          .apps = {{"quiz", "Math 2+2 Quiz"}},
-         .expected_top = "calc:4",
-         .known_failure = true},
+         .expected_top = "calc:4"},
         {.name = "exact default alias beats app",
          .query = "gh",
          .apps = {{"github-desktop", "GitHub Desktop"}},

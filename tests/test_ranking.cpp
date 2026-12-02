@@ -247,6 +247,72 @@ int main() {
         assert(v[0].score == 0.0);
     }
 
+    // A direct answer ranks like an exact title; a used acronym hit ranks above a prefix hit, an unused one does not.
+    {
+        const RankingEngine ranker;
+        auto mk = [](const char* id, const char* title, double score, int usage, bool direct) {
+            SearchResult r;
+            r.id = id;
+            r.title = title;
+            r.score = score;
+            r.usage_count = usage;
+            r.last_used = usage > 0 ? 1000 : 0;
+            r.direct_answer = direct;
+            return r;
+        };
+
+        std::vector<SearchResult> v = {mk("app", "Math 2+2 Quiz", 2000.0, 0, false), mk("calc", "4", 750.0, 0, true)};
+        ranker.rank(Query("2+2"), v, 1000);
+        assert(v[0].id == "calc");
+
+        v = {mk("prefix", "Vscan Tool", 1000.0, 0, false), mk("acro", "Visual Studio Code", 600.0, 20, false)};
+        ranker.rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "acro");
+
+        v = {mk("prefix", "Vscan Tool", 1000.0, 0, false), mk("acro", "Visual Studio Code", 600.0, 0, false)};
+        ranker.rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "prefix");
+
+        // One launch is not a habit: the lift grows with use, so a single one does not beat a prefix hit.
+        v = {mk("prefix", "Vscan Tool", 1000.0, 0, false), mk("acro", "Visual Studio Code", 600.0, 1, false)};
+        ranker.rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "prefix");
+
+        // A title that also contains the query still gets the lift (its token match alone is no prefix hit).
+        v = {mk("prefix", "Vscan Tool", 1000.0, 0, false), mk("acro", "Visual Studio Code vsc", 600.0, 20, false)};
+        ranker.rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "acro");
+    }
+
+    // The learned lift keeps the exact-title guarantee: worst case is a max-score acronym hit with endless usage.
+    {
+        const RankingWeights w;
+        const double cap = 0.5 * (w.exact_match - w.provider_relevance_weight);
+        const double exact_floor = w.exact_match + w.prefix_match + w.token_match;
+        auto mk = [](const char* id, const char* title, double score, int count) {
+            SearchResult r;
+            r.id = id;
+            r.title = title;
+            r.score = score;
+            r.usage_count = count;
+            r.last_used = count > 0 ? 1000 : 0;
+            return r;
+        };
+
+        std::vector<SearchResult> v = {mk("rival", "Visual Studio Code", w.max_provider_score, 2000000000),
+                                       mk("exact", "VSC", 0.0, 0)};
+        ranker.rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "exact");
+        assert(std::abs(v[0].score - exact_floor) < 1e-9);
+        assert(std::abs(v[1].score - (exact_floor - cap)) < 1e-9);  // lift and usage saturate one cap below it
+
+        RankingWeights big;
+        big.learned_match = 1e12;
+        v = {mk("rival", "Visual Studio Code", big.max_provider_score, 2000000000), mk("exact", "VSC", 0.0, 0)};
+        RankingEngine(big).rank(Query("vsc"), v, 1000);
+        assert(v[0].id == "exact");
+    }
+
     // Over-limit scores are logged; NaN/inf are treated as 0 and the sort stays valid.
     {
         std::ostringstream captured;
