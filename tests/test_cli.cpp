@@ -213,8 +213,8 @@ int main() {
         assert(r.out.empty());
     }
 
-    // dir add / list / remove
-    const std::string dir1 = (root / "dir1").string();
+    // dir add / list / remove; messages show the folder as stored, so compare against the canonical path
+    const std::string dir1 = fs::canonical(root / "dir1").string();
     r = run({"dir", "add", dir1}, config, aliases);
     assert(r.rc == 0 && has(r.out, "Added search directory: " + dir1));
     r = run({"dir", "list"}, config, aliases);
@@ -225,6 +225,27 @@ int main() {
     assert(r.rc == 0 && has(r.out, "Removed search directory: " + dir1));
     r = run({"dir", "remove", dir1}, config, aliases);
     assert(r.rc == 1 && has(r.err, "is not in the search directory list"));
+    // Relative paths: add resolves against the cwd; remove falls back to HOME, and both print the real folder.
+    {
+        const fs::path saved_cwd = fs::current_path();
+        const char* old_home = std::getenv("HOME");
+        const std::string saved_home = old_home ? old_home : "";
+        fs::create_directories(root / "Documents");
+        const std::string documents = fs::canonical(root / "Documents").string();
+        fs::current_path(root);
+        r = run({"dir", "add", "Documents"}, config, aliases);
+        assert(r.rc == 0 && has(r.out, "Added search directory: " + documents + "\n"));
+        fs::current_path(dir1);
+        setenv("HOME", root.c_str(), 1);
+        r = run({"dir", "remove", "Documents"}, config, aliases);
+        assert(r.rc == 0 && has(r.out, "Removed search directory: " + documents + "\n"));
+        if (old_home) {
+            setenv("HOME", saved_home.c_str(), 1);
+        } else {
+            unsetenv("HOME");
+        }
+        fs::current_path(saved_cwd);
+    }
     for (const auto& usage : std::vector<std::vector<std::string>>{{"dir"}, {"dir", "add"}, {"dir", "bogus"}}) {
         r = run(usage, config, aliases);
         assert(r.rc == 0 && has(r.out, "Usage: nexus dir"));

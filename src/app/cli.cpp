@@ -75,20 +75,22 @@ void print_results(std::ostream& out, const std::vector<core::SearchResult>& res
 int run_dir(const Args& args, core::ConfigManager& config, std::ostream& out, std::ostream& err) {
     const std::string sub = args.size() >= 2 ? args[1] : "";
     if (sub == "add" && args.size() >= 3) {
-        const utils::Status added = config.add_search_directory(args[2]);
+        std::string stored;
+        const utils::Status added = config.add_search_directory(args[2], &stored);
         if (!added) {
             err << "Failed: " << added.message() << '\n';
             return 1;
         }
-        out << "Added search directory: " << args[2]
+        out << "Added search directory: " << stored
             << "\nRun `nexus --rebuild-index` (or restart Nexus) to index it.\n";
     } else if (sub == "remove" && args.size() >= 3) {
-        const utils::Status removed = config.remove_search_directory(args[2]);
+        std::string dropped;
+        const utils::Status removed = config.remove_search_directory(args[2], &dropped);
         if (!removed) {
             err << "Failed: " << removed.message() << '\n';
             return 1;
         }
-        out << "Removed search directory: " << args[2]
+        out << "Removed search directory: " << dropped
             << "\nRun `nexus --rebuild-index` (or restart Nexus) to drop its files from search.\n";
     } else if (sub == "list") {
         const auto dirs = config.get_search_directories();

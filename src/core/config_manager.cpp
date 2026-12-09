@@ -21,6 +21,29 @@ bool valid_exclusion(const std::string& name) {
     return !name.empty() && name.find_first_of("\"\\/") == std::string::npos;
 }
 
+// Symlinks, `..` and a trailing slash resolved; a folder that doesn't exist yet is kept, lexically cleaned.
+std::string normalise_directory(const std::string& expanded) {
+    std::error_code ec;
+    std::string canonical = std::filesystem::weakly_canonical(expanded, ec).string();
+    if (canonical.empty()) return expanded;
+    // weakly_canonical keeps the slash after a part that doesn't exist.
+    if (canonical.size() > 1 && canonical.back() == '/') canonical.pop_back();
+    return canonical;
+}
+
+// A relative entry in the file means relative to home, never to the folder nexus happened to start in.
+// Without a usable home it stays as written, so nothing gets pinned to a launch-dependent path.
+std::string resolve_file_entry(const std::string& expanded) {
+    if (std::filesystem::path(expanded).is_absolute()) return normalise_directory(expanded);
+    const std::filesystem::path home = utils::home_dir();
+    if (home.empty()) return expanded;
+    return normalise_directory((home / expanded).string());
+}
+
+bool already_listed(const std::vector<std::string>& dirs, const std::string& dir) {
+    return std::find(dirs.begin(), dirs.end(), dir) != dirs.end();
+}
+
 }  // namespace
 
 ConfigManager::ConfigManager(const std::string& config_path) : config_file_path_(config_path) {
@@ -176,7 +199,9 @@ utils::Status ConfigManager::load(const std::string& custom_path) {
             if (!item.is_string() || item.string.empty()) continue;
             const std::optional<std::string> expanded = utils::expand_home(item.string);
             if (expanded) {
-                dirs.push_back(*expanded);
+                // Same form as add_search_directory, so one folder is never listed or indexed twice.
+                const std::string normalised = resolve_file_entry(*expanded);
+                if (!already_listed(dirs, normalised)) dirs.push_back(normalised);
             } else {
                 NEXUS_LOG_WARN("Skipping search directory " + item.string + ": HOME is unset or not absolute");
             }
@@ -232,7 +257,7 @@ std::vector<std::string> ConfigManager::get_search_directories() const {
     return search_directories_;
 }
 
-utils::Status ConfigManager::add_search_directory(const std::string& path) {
+utils::Status ConfigManager::add_search_directory(const std::string& path, std::string* resolved) {
     const std::optional<std::string> home_expanded = utils::expand_home(path);
     if (!home_expanded) return utils::Status::error("can't add " + path + ": HOME is unset or not absolute");
 
@@ -246,26 +271,29 @@ utils::Status ConfigManager::add_search_directory(const std::string& path) {
     if (ec) return utils::Status::error("can't add " + path + ": " + ec.message());
     if (!is_dir) return utils::Status::error("can't add " + path + ": not a directory");
 
-    std::string canonical = std::filesystem::canonical(expanded, ec).string();
-    if (canonical.empty()) canonical = expanded;
+    const std::string canonical = normalise_directory(expanded);
 
     std::vector<std::string> dirs = get_search_directories();
-    if (std::find(dirs.begin(), dirs.end(), canonical) == dirs.end()) dirs.push_back(canonical);
-    return set_and_save(search_directories_, std::move(dirs));
+    if (!already_listed(dirs, canonical)) dirs.push_back(canonical);
+    const utils::Status saved = set_and_save(search_directories_, std::move(dirs));
+    if (saved && resolved) *resolved = canonical;
+    return saved;
 }
 
-utils::Status ConfigManager::remove_search_directory(const std::string& path) {
+utils::Status ConfigManager::remove_search_directory(const std::string& path, std::string* resolved) {
     const std::string expanded = utils::expand_home(path).value_or(path);
-    std::error_code ec;
-    std::string canonical = std::filesystem::canonical(expanded, ec).string();
-    if (canonical.empty()) canonical = expanded;
-
     std::vector<std::string> dirs = get_search_directories();
-    const auto it = std::remove_if(dirs.begin(), dirs.end(),
-                                   [&](const std::string& d) { return d == canonical || d == path || d == expanded; });
-    if (it == dirs.end()) return utils::Status::error(path + " is not in the search directory list");
-    dirs.erase(it, dirs.end());
-    return set_and_save(search_directories_, std::move(dirs));
+    // A relative path means the shell's folder, like `dir add`; failing that, home, like an entry in the file.
+    std::string canonical = normalise_directory(expanded);
+    if (!already_listed(dirs, canonical)) canonical = resolve_file_entry(expanded);
+    const auto matches = [&](const std::string& d) { return d == canonical || d == path || d == expanded; };
+    const auto found = std::find_if(dirs.begin(), dirs.end(), matches);
+    if (found == dirs.end()) return utils::Status::error(path + " is not in the search directory list");
+    const std::string removed = *found;
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(), matches), dirs.end());
+    const utils::Status saved = set_and_save(search_directories_, std::move(dirs));
+    if (saved && resolved) *resolved = removed;
+    return saved;
 }
 
 std::vector<std::string> ConfigManager::get_file_exclusions() const {

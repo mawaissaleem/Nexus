@@ -23,8 +23,9 @@ public:
     [[nodiscard]] const utils::Status& load_status() const noexcept { return load_status_; }
 
     std::vector<std::string> get_search_directories() const;
-    utils::Status add_search_directory(const std::string& path);
-    utils::Status remove_search_directory(const std::string& path);
+    // On success `resolved` gets the folder as stored or removed, which can differ from `path` (`~`, `..`, symlinks).
+    utils::Status add_search_directory(const std::string& path, std::string* resolved = nullptr);
+    utils::Status remove_search_directory(const std::string& path, std::string* resolved = nullptr);
 
     // Names (not paths) the file indexer skips. Edited by hand in config.json ("file_exclusions").
     std::vector<std::string> get_file_exclusions() const;

@@ -298,6 +298,52 @@ int main() {
         unsetenv("XDG_CONFIG_HOME");
         CHECK_EQ(ConfigManager::resolve_config_path(), std::string());
 
+        // Search dirs from the file are normalised like add_search_directory, and the file is left untouched.
+        {
+            const fs::path root = fs::temp_directory_path() / ("nexus_config_norm_" + pid);
+            fs::remove_all(root);  // a crashed run with the same pid would make the symlink below throw
+            fs::create_directories(root / "a");
+            fs::create_directories(root / "b");
+            fs::create_directory_symlink(root / "a", root / "link");
+            const std::string a = fs::canonical(root / "a").string();
+            const std::string b = fs::canonical(root / "b").string();
+            const std::string missing = fs::canonical(root).string() + "/later";
+            const fs::path cfg = root / "config.json";
+            const std::string text = "{\"search_directories\": [\"" + a + "/\", \"" + root.string() + "/a/../b\", \"" +
+                                     root.string() + "/link\", \"" + a + "\", \"" + missing + "/\", \"" +
+                                     root.string() + "/link/sub\"]}";
+            std::ofstream(cfg) << text;
+            ConfigManager norm(cfg.string());
+            const std::vector<std::string> want{a, b, missing, a + "/sub"};
+            assert(norm.get_search_directories() == want);
+            CHECK_EQ(read_all(cfg), text);
+
+            // The raw form written in the file still removes its normalised entry, even for missing folders.
+            assert(norm.remove_search_directory(missing + "/"));
+            assert(norm.remove_search_directory(root.string() + "/link/sub"));
+            const std::vector<std::string> left{a, b};
+            assert(norm.get_search_directories() == left);
+
+            // A relative entry resolves against HOME, not the cwd (planted_dir here); without a usable HOME it
+            // stays as written.
+            fs::create_directories(root / "Documents");
+            const std::string documents = fs::canonical(root / "Documents").string();
+            const fs::path relative_cfg = root / "relative.json";
+            const std::string relative_text = "{\"search_directories\": [\"Documents\"]}";
+            std::ofstream(relative_cfg) << relative_text;
+            setenv("HOME", root.c_str(), 1);
+            ConfigManager relative(relative_cfg.string());
+            const std::vector<std::string> in_home{documents};
+            assert(relative.get_search_directories() == in_home);
+            assert(relative.remove_search_directory("Documents"));  // saves, so the file is written again below
+            std::ofstream(relative_cfg) << relative_text;
+            setenv("HOME", ".", 1);
+            const ConfigManager relative_no_home(relative_cfg.string());
+            const std::vector<std::string> as_written{"Documents"};
+            assert(relative_no_home.get_search_directories() == as_written);
+            fs::remove_all(root);
+        }
+
         // `~` search dirs are skipped (not kept relative) when HOME is relative or unset.
         {
             const fs::path cfg = fs::temp_directory_path() / ("nexus_config_tilde_" + pid + ".json");
