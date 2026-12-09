@@ -9,7 +9,10 @@ constexpr const char* kClearId = "clip:clear";
 
 // One-line title for a possibly multi-line entry; the full text stays in the payload.
 std::string one_line(const std::string& s) {
-    std::string t = s.substr(0, 200);
+    std::size_t cut = std::min<std::size_t>(s.size(), 200);
+    // Back off to a character start so the title never ends in half a UTF-8 character.
+    while (cut > 0 && cut < s.size() && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    std::string t = s.substr(0, cut);
     std::replace(t.begin(), t.end(), '\n', ' ');
     std::replace(t.begin(), t.end(), '\r', ' ');
     return t;
@@ -61,8 +64,8 @@ std::vector<core::SearchResult> ClipboardProvider::search(const core::Query& que
         r.icon = "edit-paste";
         r.provider_id = id();
         r.score = 500.0 / (1.0 + static_cast<double>(i));  // newest first
-        for (auto idx : m.matched_indices)
-            if (idx < r.title.size()) r.matched_indices.push_back(idx);
+        // Indices must point into the one-line title the user sees, not the raw entry.
+        r.matched_indices = utils::FuzzyMatcher::match(query.text(), r.title).matched_indices;
         r.action_kind = core::ActionKind::Copy;
         r.execution_payload = snapshot[i];
         results.push_back(std::move(r));

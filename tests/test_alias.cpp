@@ -4,7 +4,11 @@
 #include "nexus/core/query.hpp"
 #include "nexus/core/search_engine.hpp"
 #include "check.hpp"
+#include <algorithm>
 #include <iostream>
+#include <numeric>
+#include <tuple>
+#include <vector>
 #include <cassert>
 #include <atomic>
 #include <filesystem>
@@ -77,6 +81,19 @@ int main() {
     assert(results[0].title == "gh");
     assert(results[0].score >= 1500.0);
     assert(results[0].icon == "web-browser");
+
+    // Non-ASCII names: highlight indices count characters, not bytes.
+    assert(mgr.add_alias("über", "/tmp"));
+    assert(mgr.add_alias("привет", "/tmp"));
+    for (const auto& [name, query, count] :
+         {std::tuple{"über", "über", 4}, {"über", "üb", 2}, {"привет", "привет", 6}, {"привет", "при", 3}}) {
+        const auto r = provider.search(Query(query), cancel);
+        const auto hit = std::find_if(r.begin(), r.end(), [&](const auto& x) { return x.title == name; });
+        assert(hit != r.end());
+        std::vector<size_t> want(count);
+        std::iota(want.begin(), want.end(), size_t{0});
+        assert(hit->matched_indices == want);
+    }
 
     // Explicit mode prefixes never get alias results (">gh" must mean the shell).
     for (const auto& [raw, prefix] : {std::pair{">gh", ">"}, {"file gh", "file "}, {"calc gh", "calc "}}) {

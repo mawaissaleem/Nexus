@@ -94,20 +94,16 @@ std::vector<core::SearchResult> AliasProvider::search(const core::Query& query, 
 
         std::string alias_name_lower = utils::FuzzyMatcher::to_lower(alias.name);
         double score = 0.0;
-        std::vector<size_t> matched_indices;
+        // Exact and prefix hits reuse the fuzzy indices so highlights count characters, not bytes.
+        auto match = utils::FuzzyMatcher::match(search_term, alias.name);
+        std::vector<size_t> matched_indices = std::move(match.matched_indices);
 
         if (alias_name_lower == search_term) {
             score = 1600.0;
-            for (size_t i = 0; i < alias.name.size(); ++i) matched_indices.push_back(i);
         } else if (utils::FuzzyMatcher::istarts_with(alias_name_lower, search_term)) {
             score = 950.0;
-            for (size_t i = 0; i < search_term.size(); ++i) matched_indices.push_back(i);
-        } else {
-            auto match = utils::FuzzyMatcher::match(search_term, alias.name);
-            if (match.matched) {
-                score = match.score + 250.0;
-                matched_indices = match.matched_indices;
-            }
+        } else if (match.matched) {
+            score = match.score + 250.0;
         }
 
         if (score > 0.0) {

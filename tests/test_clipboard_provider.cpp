@@ -1,8 +1,10 @@
 // ClipboardProvider: Qt-free in-memory history. Covers filter order, dedup, retention, clear, switch, secret skip.
 #include "nexus/providers/clipboard_provider.hpp"
+#include "check.hpp"
 #include <atomic>
 #include <cassert>
 #include <iostream>
+#include <vector>
 
 using namespace nexus;
 using providers::ClipboardProvider;
@@ -91,6 +93,36 @@ int main() {
         p.add("xline1\nline2");
         auto r = clip(p, "x");
         assert(r[0].title == "xline1 line2" && r[0].execution_payload == "xline1\nline2");
+    }
+    // Non-ASCII multi-line entry: indices are characters of the one-line title, never past its end
+    {
+        ClipboardProvider p(5);
+        p.add("héllo\nwörld");
+        auto r = clip(p, "wör");
+        assert(r.size() == 1 && r[0].title == "héllo wörld");
+        const std::vector<size_t> want{6, 7, 8};
+        assert(r[0].matched_indices == want);
+        for (auto idx : r[0].matched_indices) assert(idx < 11);  // 11 characters in the title
+    }
+    // Match beyond the 200-byte title cut: result stays, but no index may point past the title
+    {
+        ClipboardProvider p(5);
+        std::string zhe;
+        for (int i = 0; i < 100; ++i) zhe += "ж";  // 100 characters, exactly 200 bytes
+        p.add(zhe + "\nabc");
+        auto r = clip(p, "abc");
+        assert(r.size() == 1 && r[0].title == zhe);
+        for (auto idx : r[0].matched_indices) assert(idx < 100);
+    }
+    // The 200-byte cut never splits a multi-byte character
+    {
+        ClipboardProvider p(5);
+        std::string zhe;
+        for (int i = 0; i < 100; ++i) zhe += "ж";
+        p.add("a" + zhe);  // byte 200 is the second half of the last "ж"
+        auto r = clip(p, "a");
+        assert(r.size() == 1);
+        CHECK_EQ(r[0].title, "a" + zhe.substr(0, 198));
     }
     std::cout << "All clipboard provider tests passed\n";
     return 0;
