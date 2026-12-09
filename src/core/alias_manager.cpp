@@ -1,4 +1,5 @@
 #include "nexus/core/alias_manager.hpp"
+#include "nexus/core/executor.hpp"
 #include "nexus/utils/atomic_write.hpp"
 #include "nexus/utils/json.hpp"
 #include "nexus/utils/logger.hpp"
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <utility>
+#include <unistd.h>
 
 namespace nexus::core {
 
@@ -69,7 +71,27 @@ void write_json(std::ostream& out, const utils::JsonValue& value) {
     }
 }
 
+// The x-bit alone is common on documents (copied files, FAT/NTFS mounts); a program also starts with an ELF or `#!`
+// header.
+bool is_program(const std::string& path) {
+    if (access(path.c_str(), X_OK) != 0) return false;
+    char head[4] = {};
+    std::ifstream(path, std::ios::binary).read(head, sizeof head);
+    const std::string_view magic(head, sizeof head);
+    const bool elf = magic == std::string_view("\177ELF", 4);
+    const bool script = magic.substr(0, 2) == "#!";
+    return elf || script;
+}
+
 }  // namespace
+
+std::optional<std::string> quoted_single_path(std::string_view target) {
+    const bool quoted_path = target.rfind("\"~/", 0) == 0 || target.rfind("\"/", 0) == 0;
+    if (!quoted_path) return std::nullopt;
+    const auto argv = Executor::parse_desktop_exec(target);
+    if (!argv || argv->size() != 1) return std::nullopt;
+    return argv->front();
+}
 
 AliasType AliasManager::detect_type(std::string_view target) {
     if (!target.empty() && target.front() == '>') return AliasType::Shell;
@@ -78,7 +100,8 @@ AliasType AliasManager::detect_type(std::string_view target) {
     }
 
     // `~` with no usable HOME can't name a file: stays a plain command rather than a cwd-relative path.
-    const std::optional<std::string> expanded = utils::expand_home(target);
+    const std::optional<std::string> quoted = quoted_single_path(target);
+    const std::optional<std::string> expanded = utils::expand_home(quoted ? *quoted : target);
     if (!expanded) return AliasType::Command;
 
     std::error_code ec;
@@ -86,7 +109,9 @@ AliasType AliasManager::detect_type(std::string_view target) {
         return AliasType::Directory;
     }
     if (std::filesystem::is_regular_file(*expanded, ec)) {
-        return AliasType::File;
+        // Only a path `nexus alias add` quoted may name a program: saved plain paths keep opening as documents.
+        const bool program = quoted && is_program(*expanded);
+        return program ? AliasType::Command : AliasType::File;
     }
 
     return AliasType::Command;

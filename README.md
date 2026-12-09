@@ -225,13 +225,16 @@ nexus alias list
 nexus alias remove gh
 ```
 
-Aliases resolve to URLs, directories, files or commands; the type is detected from the target. A plain command is split into words and run directly, without a shell: `|`, `&&`, `$VAR`, redirects and a `~` after the first word are passed through as plain text (a target starting with `~/` is resolved against your home directory), single quotes do not group words, and `%` sequences such as `%f` are removed (`%%` gives one `%`). Use double quotes to keep words together in a plain command, for example `code "My Projects"`. To run a target through the shell, start it with `>`, for example `>code ~/nexus`. From a terminal, quote the whole target so your own shell does not treat `>` as a redirect or split it into separate words:
+Aliases resolve to URLs, directories, files or commands; the type is detected from the target. A plain command is split into words and run directly, without a shell: `|`, `&&`, `$VAR`, redirects and a `~` after the first word are passed through as plain text (a target starting with `~/` is resolved against your home directory), single quotes do not group words, and the desktop-entry field codes (`%f`, `%u`, `%F`, `%U` and similar) are removed while other `%` sequences stay as typed (`%%` gives one `%`). Use double quotes to keep words together in a plain command, for example `code "My Projects"`. To run a target through the shell, start it with `>`, for example `>code ~/nexus`. From a terminal, quote the whole target so your own shell does not treat `>` as a redirect or split it into separate words:
 
 ```bash
 nexus alias add up '>sudo apt update'
 nexus alias add o 'code "My Dir"'
 nexus alias add o code "My Dir"      # same result: a word with spaces is quoted for you
+nexus alias add r "~/My Docs/report.pdf"
 ```
+
+A single target starting with `~/` or `/` that contains spaces, quotes, `\` or `%` is kept as one path, whether or not the file exists yet. This also covers `nexus alias add r ~/My\ Docs/report.pdf`, where your shell has already turned `~` into your home folder. If its first word is an existing file, for example `'~/bin/tool --verbose'`, it is read as a command line instead. Such a path runs when it is an executable program (a binary or a script starting with `#!`); any other file or folder opens in its default app.
 
 In the launcher, `alias up >sudo apt update` works as typed. Shell aliases show "runs in shell" in the result subtitle.
 

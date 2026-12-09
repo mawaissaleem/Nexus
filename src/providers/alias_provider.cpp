@@ -30,6 +30,12 @@ std::string get_icon_for_type(core::AliasType type) {
 std::optional<std::string> resolve_target(const core::AliasEntry& alias) {
     if (alias.type == core::AliasType::Shell) return alias.target;
 
+    // A file or directory alias stored as one quoted word: xdg-open gets the bare path.
+    if (alias.type != core::AliasType::Command) {
+        const auto quoted = core::quoted_single_path(alias.target);
+        if (quoted) return utils::expand_home(*quoted);
+    }
+
     // `nexus alias add x "~/My Dir/app"` stores the path quoted, so the `~` is not leading. Splice the home in front.
     if (alias.type == core::AliasType::Command && alias.target.rfind("\"~/", 0) == 0) {
         const auto home = utils::expand_home("~");

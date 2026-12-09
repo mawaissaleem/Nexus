@@ -107,6 +107,56 @@ int main() {
     assert(r.rc == 0 && has(r.out, "-> code \"My Dir\""));
     r = run({"alias", "add", "o2", "code \"My Dir\""}, config, aliases);
     assert(r.rc == 0 && has(r.out, "-> code \"My Dir\""));
+    {
+        // A lone `~/` argument is one path unless its first word is an existing file; checked in a temp home.
+        const char* real_home = std::getenv("HOME");
+        const std::string saved_home = real_home ? real_home : "";
+        const fs::path home = root / "home";
+        fs::create_directories(home / "bin");
+        std::ofstream(home / "bin" / "tool") << "#!/bin/sh\n";
+        setenv("HOME", home.c_str(), 1);
+        // The launcher's own parse of the stored target.
+        auto stored_argv = [&](const std::string& name) {
+            const auto list = aliases.get_aliases();
+            const auto entry = std::find_if(list.begin(), list.end(), [&](const auto& a) { return a.name == name; });
+            assert(entry != list.end());
+            return nexus::core::Executor::parse_desktop_exec(entry->target).value();
+        };
+        using Words = std::vector<std::string>;
+
+        r = run({"alias", "add", "hp", "~/My Dir/app"}, config, aliases);
+        assert(r.rc == 0);
+        assert(stored_argv("hp") == Words{"~/My Dir/app"});
+        r = run({"alias", "add", "hp2", "~/app"}, config, aliases);
+        assert(has(r.out, "-> ~/app\n"));
+        r = run({"alias", "add", "hp3", "~/bin/tool --verbose"}, config, aliases);
+        assert(has(r.out, "-> ~/bin/tool --verbose\n"));
+        assert(stored_argv("hp3") == (Words{"~/bin/tool", "--verbose"}));
+        r = run({"alias", "add", "hp4", "~/100%done.txt"}, config, aliases);
+        assert(stored_argv("hp4") == Words{"~/100%done.txt"});
+        std::ofstream(home / "My Doc.txt") << "x";
+        r = run({"alias", "add", "hp5", "~/My Doc.txt"}, config, aliases);
+        assert(stored_argv("hp5") == Words{"~/My Doc.txt"});
+        r = run({"alias", "add", "hp6", "~/a\nb"}, config, aliases);
+        assert(stored_argv("hp6") == Words{"~/a\nb"});
+        // An existing file is one path even when its whole name is also its first word.
+        std::ofstream(home / "100%f.txt") << "x";
+        r = run({"alias", "add", "hp7", "~/100%f.txt"}, config, aliases);
+        assert(stored_argv("hp7") == Words{"~/100%f.txt"});
+        // An absolute path, as the shell hands over an unquoted `~/My\ Dir/app`, follows the same rule.
+        const std::string abs_app = (home / "My Dir" / "app").string();
+        r = run({"alias", "add", "ab1", abs_app}, config, aliases);
+        assert(stored_argv("ab1") == Words{abs_app});
+        const std::string abs_tool = (home / "bin" / "tool").string();
+        r = run({"alias", "add", "ab2", abs_tool + " --verbose"}, config, aliases);
+        assert(stored_argv("ab2") == (Words{abs_tool, "--verbose"}));
+
+        if (real_home) {
+            setenv("HOME", saved_home.c_str(), 1);
+        } else {
+            unsetenv("HOME");
+        }
+    }
     r = run({"alias", "add", "sh", ">echo", "a b"}, config, aliases);
     assert(r.rc == 0 && has(r.out, "-> >echo a b"));
     // Each word must come back unchanged when the launcher parses the stored target.

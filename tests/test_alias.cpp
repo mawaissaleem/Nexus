@@ -282,6 +282,52 @@ int main() {
         r = run("quotedtilde2", "\"~/My Dir/nexus-fake-rec\" arg");
         CHECK_EQ(r.second, std::string("[arg]"));
 
+        // A single quoted `~/` path with a space: an executable launches, a document or folder goes to xdg-open.
+        const std::string quoted_exec = exec_quoted("~/My Dir/nexus-fake-rec");
+        CHECK_EQ(AliasManager::detect_type(quoted_exec) == AliasType::Command, true);
+        r = run("quotedsingle", quoted_exec);
+        CHECK_EQ(r.first, true);
+        assert(fs::exists(out));
+        CHECK_EQ(r.second, std::string());
+        fs::copy_file("/proc/self/exe", dir / "My Dir" / "elf prog");
+        CHECK_EQ(AliasManager::detect_type(exec_quoted("~/My Dir/elf prog")) == AliasType::Command, true);
+        CHECK_EQ(AliasManager::detect_type(exec_quoted("~/My Dir/missing")) == AliasType::Command, true);
+        std::ofstream(dir / "My Dir" / "a note.txt") << "x";
+        CHECK_EQ(AliasManager::detect_type(exec_quoted("~/My Dir/a note.txt")) == AliasType::File, true);
+        CHECK_EQ(AliasManager::detect_type(exec_quoted("~/My Dir")) == AliasType::Directory, true);
+        fs::copy_file(dir / "nexus-fake-rec", dir / "xdg-open");
+        r = run("quotednote", exec_quoted("~/My Dir/a note.txt"));
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, "[" + (dir / "My Dir" / "a note.txt").string() + "]");
+        r = run("quoteddir", exec_quoted("~/My Dir"));
+        CHECK_EQ(r.second, "[" + (dir / "My Dir").string() + "]");
+        // A document with the x-bit set is still opened, not run.
+        const fs::path xbit_doc = dir / "My Dir" / "x report.pdf";
+        std::ofstream(xbit_doc) << "%PDF-1.4\n";
+        fs::permissions(xbit_doc, fs::perms::owner_all);
+        CHECK_EQ(AliasManager::detect_type(exec_quoted("~/My Dir/x report.pdf")) == AliasType::File, true);
+        r = run("quotedxdoc", exec_quoted("~/My Dir/x report.pdf"));
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, "[" + xbit_doc.string() + "]");
+        // The same rules for a quoted absolute path (the shell already expanded the `~`).
+        CHECK_EQ(AliasManager::detect_type(exec_quoted(xbit_doc.string())) == AliasType::File, true);
+        r = run("absxdoc", exec_quoted(xbit_doc.string()));
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, "[" + xbit_doc.string() + "]");
+        const std::string abs_exec = exec_quoted((dir / "My Dir" / "nexus-fake-rec").string());
+        CHECK_EQ(AliasManager::detect_type(abs_exec) == AliasType::Command, true);
+        r = run("absexec", abs_exec);
+        CHECK_EQ(r.first, true);
+        assert(fs::exists(out));
+        CHECK_EQ(r.second, std::string());
+        // A saved plain path to an executable keeps its type: it opens, as it did before quoting existed.
+        const std::string plain_exec = (dir / "nexus-fake-rec").string();
+        CHECK_EQ(AliasManager::detect_type(plain_exec) == AliasType::File, true);
+        r = run("plainexec", plain_exec);
+        CHECK_EQ(r.first, true);
+        CHECK_EQ(r.second, "[" + plain_exec + "]");
+        fs::remove(dir / "xdg-open");
+
         // File and Directory aliases hand xdg-open the absolute expanded path (a fake xdg-open records it).
         fs::copy_file(dir / "nexus-fake-rec", dir / "xdg-open");
         std::ofstream(dir / "note.txt") << "x";

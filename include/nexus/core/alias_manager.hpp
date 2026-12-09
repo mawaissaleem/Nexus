@@ -2,6 +2,7 @@
 
 #include "nexus/utils/json.hpp"
 #include "nexus/utils/status.hpp"
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,10 @@ struct AliasEntry {
 // One literal word of an Exec-style command line. Each escaped character carries two backslashes: the string-escape
 // pass and the quote pass each strip one.
 std::string exec_quoted(std::string_view text);
+
+// The path inside a target that is one quoted `~/` or absolute word (what `nexus alias add` stores for a path with
+// spaces), `~` still unexpanded. Nullopt for any other target, including a quoted word followed by arguments.
+std::optional<std::string> quoted_single_path(std::string_view target);
 
 class AliasManager {
 public:

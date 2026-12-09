@@ -4,8 +4,10 @@
 #include "nexus/core/query.hpp"
 #include "nexus/index/database.hpp"
 #include "nexus/utils/logger.hpp"
+#include "nexus/utils/xdg.hpp"
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <iomanip>
 #include <ostream>
 #include <set>
@@ -100,10 +102,31 @@ int run_dir(const Args& args, core::ConfigManager& config, std::ostream& out, st
 
 // Characters the launcher's Exec-line parser splits on, unescapes or expands; a word holding one must be quoted.
 constexpr std::string_view kExecSpecialChars = " \t\n\"\\%";
+// The splitting subset of kExecSpecialChars.
+constexpr std::string_view kExecWhitespace = " \t\n";
 
-// One word is the whole target as typed. Several words are joined: a shell target as plain text, any other
-// target with each word the Exec-line parser would split or rewrite quoted, so it launches as that exact argument.
+// A lone `~/` or absolute path argument the Exec-line parser would split or rewrite, that names one path rather than
+// a command line typed as one argument: it exists, or its first word is not an existing file.
+bool is_one_path(const std::string& arg) {
+    const bool path_like = arg.rfind("~/", 0) == 0 || arg.rfind('/', 0) == 0;
+    if (!path_like) return false;
+    if (arg.find_first_of(kExecSpecialChars) == std::string::npos) return false;
+
+    std::error_code ec;
+    const auto whole = utils::expand_home(arg);
+    if (whole && std::filesystem::exists(*whole, ec)) return true;
+    const size_t word_end = arg.find_first_of(kExecWhitespace);
+    const auto first_word = utils::expand_home(arg.substr(0, word_end));
+    const bool first_is_file = first_word && std::filesystem::is_regular_file(*first_word, ec);
+    return !first_is_file;
+}
+
+// One word is the whole target as typed, except a path the launcher would split or rewrite: that is quoted.
+// Several words are joined: a shell target as plain text, any other target with each word the Exec-line parser
+// would split or rewrite quoted, so it launches as that exact argument.
 std::string join_alias_target(const Args& args) {
+    if (args.size() == 4 && is_one_path(args[3])) return core::exec_quoted(args[3]);
+
     const bool quote_words = args.size() > 4 && args[3].rfind('>', 0) != 0;
     std::string target;
     for (size_t i = 3; i < args.size(); ++i) {
