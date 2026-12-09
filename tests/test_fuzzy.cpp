@@ -12,6 +12,16 @@
 #include <utility>
 #include <vector>
 
+// Sanitizer runtimes define their own operator new/delete, so replacing them here breaks linking.
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define NEXUS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer) || __has_feature(memory_sanitizer)
+#define NEXUS_SANITIZED 1
+#endif
+#endif
+
+#ifndef NEXUS_SANITIZED
 // Counts every heap allocation so a test can assert that a code path makes none.
 static std::atomic<size_t> g_allocations{0};
 
@@ -25,6 +35,7 @@ void* operator new(size_t size) {
 void operator delete(void* p) noexcept { std::free(p); }
 
 void operator delete(void* p, size_t) noexcept { std::free(p); }
+#endif
 
 int main() {
     using nexus::utils::FuzzyMatcher;
@@ -211,10 +222,14 @@ int main() {
         const std::string_view pattern = "XYZ123-unmatched-query";
         const std::string_view target = "Visual Studio Code Insiders";
         FuzzyMatcher::match(pattern, target);
+#ifndef NEXUS_SANITIZED
         const size_t before = g_allocations.load();
+#endif
         const auto res = FuzzyMatcher::match(pattern, target);
         assert(!res.matched);
+#ifndef NEXUS_SANITIZED
         CHECK_EQ(g_allocations.load(), before);
+#endif
     }
 
     std::cout << "All fuzzy matching tests passed successfully!\n";
