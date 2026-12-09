@@ -23,6 +23,7 @@ std::vector<core::SearchResult> UnitProvider::search(const core::Query& query, c
     res.icon = "accessories-calculator";
     res.provider_id = id();
     res.score = 2000.0;  // the whole input is a conversion, so it should lead like a URL does
+    res.direct_answer = true;
     res.execution_payload = value;
     res.action_kind = core::ActionKind::Copy;
     return {res};

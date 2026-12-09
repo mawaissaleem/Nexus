@@ -1,6 +1,6 @@
 // Ranking-quality regression gate: fixed query -> expected top result. Each case builds a tiny hermetic world
 // (.desktop apps in a temp dir, files and usage in an in-memory DB, aliases over the defaults) and runs the real
-// SearchEngine with all five real providers; nothing reads ~/.config, ~/.local/share or launches anything.
+// SearchEngine with all the real providers; nothing reads ~/.config, ~/.local/share or launches anything.
 #include "nexus/core/alias_manager.hpp"
 #include "nexus/core/search_engine.hpp"
 #include "nexus/index/app_indexer.hpp"
@@ -10,6 +10,8 @@
 #include "nexus/providers/calc_provider.hpp"
 #include "nexus/providers/file_provider.hpp"
 #include "nexus/providers/shell_provider.hpp"
+#include "nexus/providers/unit_provider.hpp"
+#include "nexus/providers/url_provider.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -42,6 +44,14 @@ static index::FileEntry file(std::string path, bool is_dir = false, bool is_root
     return {path, fs::path(path).filename().string(), is_dir, is_root};
 }
 
+// More matching directories than the file provider hands to the engine, plus one file that matches far better.
+static std::vector<index::FileEntry> many_dirs_and_one_strong_file() {
+    std::vector<index::FileEntry> files;
+    for (int i = 0; i < 150; ++i) files.push_back(file("/h/proj0/mod" + std::to_string(i), true));
+    files.push_back(file("/h/notes/md_notes.txt"));
+    return files;
+}
+
 static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& aliases, const fs::path& dir) {
     fs::create_directories(dir);
     for (const auto& a : c.apps)
@@ -65,6 +75,8 @@ static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& al
     engine.register_provider(std::make_shared<providers::FileProvider>(db));
     engine.register_provider(std::make_shared<providers::CalculatorProvider>());
     engine.register_provider(std::make_shared<providers::ShellProvider>());
+    engine.register_provider(std::make_shared<providers::UnitProvider>());
+    engine.register_provider(std::make_shared<providers::UrlProvider>());
     auto results = engine.search(core::Query(c.query));
 
     for (const auto& [n, t] : c.aliases) assert(aliases.remove_alias(n));
@@ -130,6 +142,14 @@ int main() {
          .query = "2+2",
          .apps = {{"quiz", "Math 2+2 Quiz"}},
          .expected_top = "calc:4"},
+        {.name = "typed url beats app whose title fuzzily contains it",
+         .query = "example.com",
+         .apps = {{"ex", "Example.com Viewer"}},
+         .expected_top = "url:https://example.com"},
+        {.name = "unit conversion beats app whose title fuzzily contains it",
+         .query = "5 km to m",
+         .apps = {{"km", "5 Km To M Tracker"}},
+         .expected_top = "unit:5000"},
         {.name = "exact default alias beats app",
          .query = "gh",
          .apps = {{"github-desktop", "GitHub Desktop"}},
@@ -138,6 +158,11 @@ int main() {
          .query = "file thesis.pdf",
          .files = {file("/home/u/Documents/old/thesis.pdf.bak"), file("/home/u/Documents/thesis.pdf")},
          .expected_top = "file:/home/u/Documents/thesis.pdf"},
+        // The provider's cut must keep the best matches, not the first rows by type or name length.
+        {.name = "strong file match survives many weaker directory matches",
+         .query = "file md",
+         .files = many_dirs_and_one_strong_file(),
+         .expected_top = "file:/h/notes/md_notes.txt"},
         // An explicit mode prefix says what the user wants, so AliasProvider stays silent in it.
         {.name = "file mode: indexed file beats same-named alias",
          .query = "file notes",

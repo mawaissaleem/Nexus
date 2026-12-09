@@ -11,6 +11,9 @@ namespace nexus::providers {
 
 namespace {
 
+// How many file hits reach the ranking engine; far above the visible count so the engine picks the order.
+constexpr size_t kRetrievalLimit = 100;
+
 std::string get_icon_for_path(const std::filesystem::path& p, bool is_dir) {
     if (is_dir) return "folder";
 
@@ -73,26 +76,28 @@ std::vector<core::SearchResult> FileProvider::search(const core::Query& query, c
         scored.push_back({match.score + boost, std::move(entry)});
     }
 
-    const size_t top = std::min<size_t>(scored.size(), 10);
-    std::partial_sort(scored.begin(), scored.begin() + static_cast<std::ptrdiff_t>(top), scored.end(),
-                      [](const Scored& a, const Scored& b) {
-                          if (a.score != b.score) return a.score > b.score;
-                          return a.entry.path < b.entry.path;
-                      });
+    // Relevance cut, not ranking: keep the strongest matches unsorted; the ranking engine orders them.
+    if (scored.size() > kRetrievalLimit) {
+        const auto cut = scored.begin() + static_cast<std::ptrdiff_t>(kRetrievalLimit);
+        std::nth_element(scored.begin(), cut, scored.end(), [](const Scored& a, const Scored& b) {
+            if (a.score != b.score) return a.score > b.score;
+            return a.entry.path < b.entry.path;
+        });
+        scored.erase(cut, scored.end());
+    }
 
-    for (size_t i = 0; i < top; ++i) {
-        auto& s = scored[i];
-        const std::filesystem::path path(s.entry.path);
+    for (auto& [score, entry] : scored) {
+        const std::filesystem::path path(entry.path);
         core::SearchResult res;
-        res.id = (s.entry.is_dir ? "dir:" : "file:") + s.entry.path;
-        res.title = s.entry.name;
-        res.subtitle = s.entry.is_root ? s.entry.path : path.parent_path().string();
-        res.icon = get_icon_for_path(path, s.entry.is_dir);
+        res.id = (entry.is_dir ? "dir:" : "file:") + entry.path;
+        res.title = entry.name;
+        res.subtitle = entry.is_root ? entry.path : path.parent_path().string();
+        res.icon = get_icon_for_path(path, entry.is_dir);
         res.provider_id = id();
-        res.score = s.score;
-        // Indices were skipped while ranking all candidates; compute them for the few that are shown.
-        res.matched_indices = utils::FuzzyMatcher::match(term, s.entry.name).matched_indices;
-        res.execution_payload = s.entry.path;
+        res.score = score;
+        // Indices were skipped while scoring every candidate; compute them only for the kept ones.
+        res.matched_indices = utils::FuzzyMatcher::match(term, entry.name).matched_indices;
+        res.execution_payload = entry.path;
         res.action_kind = core::ActionKind::Open;
         results.push_back(std::move(res));
     }

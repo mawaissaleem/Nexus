@@ -150,6 +150,7 @@ std::vector<core::SearchResult> UrlProvider::search(const core::Query& query, co
     res.icon = "text-html";
     res.provider_id = id();
     res.score = 2000.0;  // above any fuzzy app hit once ranked; an exact alias still wins on its title match
+    res.direct_answer = true;
     res.execution_payload = *url;
     res.action_kind = core::ActionKind::Open;
     return {res};
