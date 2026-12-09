@@ -124,6 +124,35 @@ int main() {
         assert(r.size() == 1);
         CHECK_EQ(r[0].title, "a" + zhe.substr(0, 198));
     }
+    // The filter sees the same single spaces the title shows
+    {
+        ClipboardProvider p(5);
+        p.add("foo\nwar");
+        p.add("tab\tsep");
+        auto r = clip(p, "o w");
+        CHECK_EQ(r.size(), 1u);
+        CHECK_EQ(r[0].title, "foo war");
+        CHECK_EQ(clip(p, "b s").size(), 1u);
+    }
+    // Invalid UTF-8 (a long run of continuation bytes) never collapses the title to nothing
+    {
+        ClipboardProvider p(5);
+        p.add("a" + std::string(300, '\x80'));
+        auto r = clip(p, "a");
+        CHECK_EQ(r.size(), 1u);
+        CHECK_EQ(r[0].title.size(), 200u - 3u);
+    }
+    // Only the first 1 MiB of an entry is searched; copy-back still returns the whole text
+    {
+        ClipboardProvider p(5);
+        const std::string mib(1024 * 1024, 'q');
+        p.add("early" + mib + mib);
+        p.add(mib + mib + "late");
+        auto early = clip(p, "early");
+        CHECK_EQ(early.size(), 1u);
+        CHECK_EQ(early[0].execution_payload.size(), 5 + 2 * mib.size());
+        CHECK_EQ(clip(p, "late").size(), 0u);
+    }
     std::cout << "All clipboard provider tests passed\n";
     return 0;
 }

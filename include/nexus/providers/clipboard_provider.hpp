@@ -3,6 +3,7 @@
 #include "nexus/core/search_provider.hpp"
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 
 namespace nexus::providers {
@@ -32,7 +33,7 @@ private:
     std::size_t retention_;
     std::function<bool()> recording_enabled_;
     mutable std::mutex mutex_;
-    std::deque<std::string> entries_;  // newest first
+    std::deque<std::shared_ptr<const std::string>> entries_;  // newest first
 };
 
 }  // namespace nexus::providers
