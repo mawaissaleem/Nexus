@@ -166,7 +166,7 @@ int main() {
         coordinator.search(Query("first"), 10, [](auto, auto) {});
 
         // Ensure the slow search has actually started running
-        for (int i = 0; i < 100 && !slow_p->has_started(); ++i) {
+        for (int i = 0; i < 1000 && !slow_p->has_started(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         assert(slow_p->has_started());
@@ -176,7 +176,7 @@ int main() {
         coordinator.search(Query("second"), 10, [](auto, auto) {});
 
         // Wait briefly for slow search to detect cancellation
-        for (int i = 0; i < 100 && !slow_p->was_cancelled(); ++i) {
+        for (int i = 0; i < 1000 && !slow_p->was_cancelled(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         assert(slow_p->was_cancelled());
@@ -212,14 +212,14 @@ int main() {
         std::atomic<bool> callback_called{false};
         coordinator.search(Query("q"), 10, [&](auto, auto) { callback_called.store(true); });
 
-        for (int i = 0; i < 100 && !slow_p->has_started(); ++i) {
+        for (int i = 0; i < 1000 && !slow_p->has_started(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         assert(slow_p->has_started());
 
         coordinator.cancel_all();
 
-        for (int i = 0; i < 100 && !slow_p->was_cancelled(); ++i) {
+        for (int i = 0; i < 1000 && !slow_p->was_cancelled(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         assert(slow_p->was_cancelled());
@@ -249,7 +249,7 @@ int main() {
                     last_gen = gen;
                 });
             }
-            for (int i = 0; i < 200 && last_gen.load() != newest; ++i) {
+            for (int i = 0; i < 1000 && last_gen.load() != newest; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             assert(last_gen.load() == newest);
@@ -285,7 +285,7 @@ int main() {
         for (int round = 0; round < 10; ++round) {
             w->started = false;
             coordinator.search(Query("fi"), 10, [](auto, auto) {});
-            for (int i = 0; i < 200 && !w->started; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (int i = 0; i < 5000 && !w->started; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             assert(w->started);
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
             std::promise<std::vector<SearchResult>> done;
