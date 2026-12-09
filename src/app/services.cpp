@@ -23,7 +23,8 @@ Services make_services(core::ConfigManager& config, core::AliasManager& aliases,
         NEXUS_LOG_WARN(opened.message() + ". Running without a database.");
     }
     s.app_indexer = std::make_shared<index::AppIndexer>(s.db);
-    s.app_indexer->initialize();
+    // A switched-off app provider must not scan .desktop files; switching it on rebuilds the index.
+    if (config.is_provider_enabled("applications")) s.app_indexer->initialize();
     s.file_indexer = std::make_shared<index::FileIndexer>(s.db);
 
     s.engine = std::make_shared<core::SearchEngine>();
@@ -60,6 +61,30 @@ void shutdown_services(Services& s, std::chrono::milliseconds grace) {
         p->finish_shutdown(std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                       until - std::chrono::steady_clock::now())));
     }
+}
+
+IndexCounts rebuild_indexes(Services& s, index::FileWatcher& file_watcher, const core::ConfigManager& config,
+                            const index::FileIndexOptions& options, const std::atomic<bool>& cancel) {
+    IndexCounts counts;
+    if (config.is_provider_enabled("applications")) {
+        // Watch first, scan second: an app installed mid-scan is caught by one or the other.
+        s.app_indexer->start_watching();
+        counts.apps = s.app_indexer->rebuild_index();
+    } else {
+        s.app_indexer->stop_watching();
+    }
+    if (config.is_provider_enabled("files")) {
+        file_watcher.arm(options, cancel);
+        counts.files = s.file_indexer->rebuild(options, cancel);
+        file_watcher.resume();
+    } else {
+        file_watcher.stop();
+    }
+    return counts;
+}
+
+bool is_indexed_provider(const std::string& provider_id) {
+    return provider_id == "applications" || provider_id == "files";
 }
 
 std::string startup_problems(const core::ConfigManager& config, const core::AliasManager& aliases,

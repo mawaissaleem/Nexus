@@ -788,6 +788,7 @@ void SettingsDialog::setup_ui() {
                 box->setChecked(config_.is_provider_enabled(id));
                 return;
             }
+            if (hooks_.provider_toggled) hooks_.provider_toggled(id);
             emit settings_changed();
         });
         search_card_layout->addWidget(box);

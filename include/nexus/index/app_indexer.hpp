@@ -27,6 +27,7 @@ public:
     // triggers a debounced full rebuild_index() on the watcher thread. Directories that do not exist yet are
     // only picked up by the next rebuild/restart. Returns false if the OS refuses to watch. Call from one thread.
     bool start_watching();
+    [[nodiscard]] bool is_watching() const noexcept { return watcher_ != nullptr; }  // same thread as start/stop
     // Joins the watcher thread (any rebuild it is running finishes first). Safe to call twice.
     void stop_watching();
 

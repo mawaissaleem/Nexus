@@ -4,6 +4,7 @@
 #include "nexus/app/services.hpp"
 #include "nexus/index/database_migrations.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -91,6 +92,57 @@ int main() {
         assert(has(text, "not even one in memory") || has(text, "in-memory fallback failed too"));
         CHECK_EQ(static_cast<int>(std::count(text.begin(), text.end(), '\n')), 0);
     }
+
+    // A switched-off provider is not indexed and not watched, not even on a first start with an empty app cache;
+    // switching it on starts both without a restart, switching it off again stops the watcher and keeps the rows.
+    {
+        const fs::path docs = root / "docs";
+        fs::create_directories(docs);
+        std::ofstream(docs / "indexed_report.txt") << "x";
+        fs::create_directories(root / "sys" / "applications");
+        std::ofstream(root / "sys" / "applications" / "x_app.desktop")
+            << "[Desktop Entry]\nType=Application\nName=Codex Fiddler\nExec=x_app\n";
+        fs::remove(root / "data" / "nexus" / "nexus.db");
+        fs::remove(root / "config" / "config.json");
+        core::ConfigManager config((root / "config" / "config.json").string());
+        core::AliasManager aliases((root / "config" / "aliases.json").string());
+        assert(config.set_provider_enabled("files", false));
+        assert(config.set_provider_enabled("applications", false));
+        app::Services s = app::make_services(config, aliases, {});
+        index::FileWatcher watcher(s.db, [] {});
+        const index::FileIndexOptions options{{docs.string()}, {}};
+        const std::atomic<bool> cancel{false};
+
+        app::IndexCounts counts = app::rebuild_indexes(s, watcher, config, options, cancel);
+        assert(!counts.apps && !counts.files);
+        CHECK_EQ(s.db->find_files("indexed_report").size(), static_cast<size_t>(0));
+        CHECK_EQ(watcher.watch_count(), static_cast<size_t>(0));
+        assert(!s.app_indexer->is_watching());
+        assert(s.app_indexer->get_applications()->empty());
+        assert(s.db->load_applications().empty());
+
+        assert(config.set_provider_enabled("files", true));
+        assert(config.set_provider_enabled("applications", true));
+        counts = app::rebuild_indexes(s, watcher, config, options, cancel);
+        assert(counts.apps && *counts.apps > 0);
+        assert(counts.files && *counts.files > 0);
+        CHECK_EQ(s.db->find_files("indexed_report").size(), static_cast<size_t>(1));
+        assert(watcher.watch_count() > 0);
+        assert(s.app_indexer->is_watching());
+        assert(!s.app_indexer->get_applications()->empty());
+        assert(!s.db->load_applications().empty());
+
+        assert(config.set_provider_enabled("files", false));
+        assert(config.set_provider_enabled("applications", false));
+        app::rebuild_indexes(s, watcher, config, options, cancel);
+        CHECK_EQ(watcher.watch_count(), static_cast<size_t>(0));
+        assert(!s.app_indexer->is_watching());
+        CHECK_EQ(s.db->find_files("indexed_report").size(), static_cast<size_t>(1));
+        app::shutdown_services(s);
+    }
+
+    assert(app::is_indexed_provider("files") && app::is_indexed_provider("applications"));
+    assert(!app::is_indexed_provider("calculator"));
 
     fs::remove_all(root);
     return 0;

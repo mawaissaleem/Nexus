@@ -344,6 +344,36 @@ int main() {
     if (old_home) setenv("HOME", saved_home.c_str(), 1);
     setenv("XDG_DATA_HOME", data_home.c_str(), 1);
 
+    // query with the app provider switched off never scans or stores applications; switched on it does.
+    {
+        const char* old_dirs = std::getenv("XDG_DATA_DIRS");
+        const std::string saved_dirs = old_dirs ? old_dirs : "";
+        const fs::path sys = root / "sys";
+        fs::create_directories(sys / "applications");
+        std::ofstream(sys / "applications" / "x_app.desktop")
+            << "[Desktop Entry]\nType=Application\nName=Codex Fiddler\nExec=x_app\n";
+        setenv("XDG_DATA_DIRS", sys.c_str(), 1);
+        fs::remove(data_home / "nexus" / "nexus.db");
+        const auto stored_apps = [&] {
+            nexus::index::Database db((data_home / "nexus" / "nexus.db").string());
+            assert(db.open());
+            return db.load_applications().size();
+        };
+
+        assert(config.set_provider_enabled("applications", false));
+        r = run({"query", "fiddler"}, config, aliases);
+        assert(r.rc == 0 && stored_apps() == 0);
+        assert(config.set_provider_enabled("applications", true));
+        r = run({"query", "fiddler"}, config, aliases);
+        assert(r.rc == 0 && stored_apps() > 0);
+
+        if (old_dirs) {
+            setenv("XDG_DATA_DIRS", saved_dirs.c_str(), 1);
+        } else {
+            unsetenv("XDG_DATA_DIRS");
+        }
+    }
+
     fs::remove_all(root);
     return 0;
 }

@@ -18,6 +18,7 @@
 #include <QLocalSocket>
 #include <QMenu>
 #include <QMessageBox>
+#include <QStringList>
 #include <QSystemTrayIcon>
 #include <atomic>
 #include <functional>
@@ -72,19 +73,11 @@ public:
               [relay = failures_](const std::string& command, const std::string& reason) {
                   relay->report(command, reason);
               })) {
-        // New/removed .desktop files update the app index on the watcher's own thread (a rebuild is ~5 ms, so a
-        // full app rescan per change; the file index is left alone). Stopped (joined) in run().
-        services_.app_indexer->start_watching();
-
         // First (and every startup) file index build runs off the UI thread. Until the very first build lands,
         // `file ` queries return nothing; afterwards they keep serving the previous index while a rebuild runs.
         startup_index_thread_ = std::thread([this, options = app::file_index_options(config_)]() {
-            // Apps installed while Nexus was off. After start_watching(), so an install mid-scan is caught
-            // by one or the other.
-            services_.app_indexer->rebuild_index();
-            file_watcher_.arm(options, quitting_);
-            services_.file_indexer->rebuild(options, quitting_);
-            file_watcher_.resume();
+            // Apps installed while Nexus was off; also starts the app and file watchers (stopped in run()).
+            app::rebuild_indexes(services_, file_watcher_, config_, options, quitting_);
             QMetaObject::invokeMethod(&app_, [this]() { rebuild_finished(); }, Qt::QueuedConnection);
         });
 
@@ -136,6 +129,10 @@ private:
             }
             // Search directories added/removed in Settings take effect without a restart.
             hooks.directories_changed = [this]() { start_rebuild(); };
+            // Switching files or applications on starts its indexing, off stops its watcher; no restart needed.
+            hooks.provider_toggled = [this](const std::string& id) {
+                if (app::is_indexed_provider(id)) start_rebuild();
+            };
             for (const auto& p : services_.engine->providers()) hooks.providers.emplace_back(p->id(), p->name());
             settings_ = std::make_unique<SettingsDialog>(config_, aliases_, theme_, std::move(hooks));
         }
@@ -305,23 +302,26 @@ private:
         }
         rebuilding_ = true;
         if (rebuild_thread_.joinable()) rebuild_thread_.join();  // previous worker already finished
-        tray_icon_.showMessage("Nexus", "Rebuilding application and file indexes...", QSystemTrayIcon::Information,
-                               3000);
+        tray_icon_.showMessage("Nexus", "Rebuilding indexes...", QSystemTrayIcon::Information, 3000);
         rebuild_thread_ = std::thread([this, options = app::file_index_options(config_)]() {
-            const size_t count = services_.app_indexer->rebuild_index();
-            file_watcher_.arm(options, quitting_);
-            const size_t files = services_.file_indexer->rebuild(options, quitting_);
-            file_watcher_.resume();
+            const app::IndexCounts counts = app::rebuild_indexes(services_, file_watcher_, config_, options, quitting_);
             QMetaObject::invokeMethod(
                 &tray_icon_,
-                [this, count, files]() {
-                    tray_icon_.showMessage("Nexus",
-                                           QString("Indexes rebuilt (%1 apps, %2 files)").arg(count).arg(files),
-                                           QSystemTrayIcon::Information, 3000);
+                [this, counts]() {
+                    tray_icon_.showMessage("Nexus", rebuilt_message(counts), QSystemTrayIcon::Information, 3000);
                     rebuild_finished();
                 },
                 Qt::QueuedConnection);
         });
+    }
+
+    // A switched-off provider was not indexed, so the tray leaves it out instead of reporting 0.
+    static QString rebuilt_message(const app::IndexCounts& counts) {
+        QStringList parts;
+        if (counts.apps) parts << QString("%1 apps").arg(*counts.apps);
+        if (counts.files) parts << QString("%1 files").arg(*counts.files);
+        if (parts.isEmpty()) return "Application and file indexing is switched off";
+        return QString("Indexes rebuilt (%1)").arg(parts.join(", "));
     }
 
     QApplication& app_;

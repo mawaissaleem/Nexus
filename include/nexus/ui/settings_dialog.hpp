@@ -54,6 +54,8 @@ struct SettingsHooks {
     std::function<std::string()> setup_gnome_shortcut;
     // Called after the user adds or removes a search directory or exclusion; the caller re-indexes.
     std::function<void()> directories_changed;
+    // Called after a provider is switched on or off in the list (id); the caller may start or stop its indexing.
+    std::function<void(const std::string&)> provider_toggled;
     // (id, display name) of every registered provider, for the on/off list.
     std::vector<std::pair<std::string, std::string>> providers;
 };

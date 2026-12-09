@@ -6,11 +6,14 @@
 #include "nexus/index/app_indexer.hpp"
 #include "nexus/index/database.hpp"
 #include "nexus/index/file_indexer.hpp"
+#include "nexus/index/file_watcher.hpp"
 #include "nexus/providers/clipboard_provider.hpp"
 #include "nexus/providers/plugin_loader.hpp"
 #include "nexus/providers/plugin_provider.hpp"
+#include <atomic>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,6 +46,21 @@ void shutdown_services(Services& s, std::chrono::milliseconds grace = std::chron
 // nothing to say. One text for all, because a second tray balloon replaces the first.
 [[nodiscard]] std::string startup_problems(const core::ConfigManager& config, const core::AliasManager& aliases,
                                            const index::Database& db, const std::string& shortcut_hint = "");
+
+// Entries indexed per provider; empty when that provider is switched off and was not scanned.
+struct IndexCounts {
+    std::optional<size_t> apps;
+    std::optional<size_t> files;
+};
+
+// One full index build for the providers that are switched on. A switched-off provider is not scanned and its
+// watcher is stopped (rows already in the database stay); a switched-on one is watched again. Run it on one
+// thread at a time: it starts and stops the watchers.
+IndexCounts rebuild_indexes(Services& s, index::FileWatcher& file_watcher, const core::ConfigManager& config,
+                            const index::FileIndexOptions& options, const std::atomic<bool>& cancel);
+
+// True for the providers whose index and watcher `rebuild_indexes` manages.
+[[nodiscard]] bool is_indexed_provider(const std::string& provider_id);
 
 // What the file indexer needs, read on the calling thread so worker threads never race the Settings dialog.
 [[nodiscard]] index::FileIndexOptions file_index_options(const core::ConfigManager& config);

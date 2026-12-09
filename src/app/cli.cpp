@@ -242,11 +242,12 @@ int run_list_apps(Services& s, std::ostream& out) {
     return 0;
 }
 
-int run_query(const Args& args, Services& s, std::ostream& out) {
+int run_query(const Args& args, Services& s, const core::ConfigManager& config, std::ostream& out) {
     std::string query_str = args[1];
     for (size_t i = 2; i < args.size(); ++i) query_str += " " + args[i];
 
-    s.app_indexer->rebuild_index();  // cache may predate apps installed while Nexus was off
+    // Cache may predate apps installed while Nexus was off; a switched-off app provider is never rescanned.
+    if (config.is_provider_enabled("applications")) s.app_indexer->rebuild_index();
     const auto start = std::chrono::high_resolution_clock::now();
     const auto results = s.engine->search(core::Query(query_str), 10);
     print_results(out, results, ms_since(start));
@@ -299,7 +300,7 @@ std::optional<int> run_cli(const Args& args, core::ConfigManager& config, core::
     int rc;
     if (cmd == "--rebuild-index") rc = run_rebuild_index(s, config, out);
     else if (cmd == "--list-apps") rc = run_list_apps(s, out);
-    else rc = run_query(args, s, out);
+    else rc = run_query(args, s, config, out);
     shutdown_services(s);  // a query may have spawned plugins
     return rc;
 }
