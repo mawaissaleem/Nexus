@@ -89,7 +89,7 @@ void test_fresh_db() {
         nexus::index::Database db(temp_file.string());
         assert(db.open());
         assert(db.is_open());
-        assert(db.schema_version() == 4);
+        assert(db.schema_version() == 5);
         db.close();
         assert(!db.is_open());
         assert(db.schema_version() == 0);
@@ -100,8 +100,8 @@ void test_fresh_db() {
     assert(raw_table_exists(temp_file.string(), "usage_events"));
     assert(raw_table_exists(temp_file.string(), "query_history"));
     assert(raw_table_exists(temp_file.string(), "files"));
-    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 4);
-    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 4);
+    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 5);
+    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 5);
 
     // Migration 4: the covering index replaces the narrower one.
     const std::string index_count = "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='";
@@ -180,7 +180,7 @@ void test_legacy_db() {
         nexus::index::Database db(temp_file.string());
         assert(db.open());
         assert(db.is_open());
-        assert(db.schema_version() == 4);
+        assert(db.schema_version() == 5);
 
         // Verify data intact
         auto apps = db.load_applications();
@@ -213,8 +213,8 @@ void test_legacy_db() {
     assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM query_history;") == 2);
     assert(raw_query_text(temp_file.string(), "SELECT query FROM query_history WHERE selected_id='legacy.app.1';") ==
            "legacy");
-    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 4);
-    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 4);
+    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 5);
+    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 5);
 }
 
 void test_idempotence() {
@@ -223,19 +223,19 @@ void test_idempotence() {
     {
         nexus::index::Database db(temp_file.string());
         assert(db.open());
-        assert(db.schema_version() == 4);
+        assert(db.schema_version() == 5);
         db.close();
     }
 
     {
         nexus::index::Database db(temp_file.string());
         assert(db.open());
-        assert(db.schema_version() == 4);
+        assert(db.schema_version() == 5);
         db.close();
     }
 
-    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 4);
-    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 4);
+    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 5);
+    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 5);
 }
 
 void test_multistep_migrations() {
@@ -487,19 +487,19 @@ void test_two_instances_sequential() {
     {
         nexus::index::Database db1(temp_file.string());
         assert(db1.open());
-        assert(db1.schema_version() == 4);
+        assert(db1.schema_version() == 5);
         db1.close();
     }
 
     {
         nexus::index::Database db2(temp_file.string());
         assert(db2.open());
-        assert(db2.schema_version() == 4);
+        assert(db2.schema_version() == 5);
         db2.close();
     }
 
-    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 4);
-    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 4);
+    assert(raw_query_int(temp_file.string(), "SELECT COUNT(*) FROM schema_version;") == 5);
+    assert(raw_query_int(temp_file.string(), "SELECT MAX(version) FROM schema_version;") == 5);
 }
 
 // Migration 2 on a real v1 database: files table appears, v1 data survives, and it is usable.
@@ -532,7 +532,7 @@ void test_files_migration_from_v1() {
 
     nexus::index::Database db(temp_file.string());
     assert(db.open());
-    assert(db.schema_version() == 4);
+    assert(db.schema_version() == 5);
     assert(raw_table_exists(temp_file.string(), "files"));
     assert(db.load_applications().size() == 1);
     assert(db.get_usage_counts("v1").at("v1.app").count == 2);  // migration 3 backfilled query_norm
@@ -543,6 +543,34 @@ void test_files_migration_from_v1() {
     auto rows = db.find_files("rpt");
     assert(rows.size() == 1 && rows[0].path == "/x/Report.txt");
     assert(db.find_files("zzz").empty());
+}
+
+void test_usage_renormalized_from_v4() {
+    std::cout << "Running test_usage_renormalized_from_v4...\n";
+    auto temp_file = std::filesystem::temp_directory_path() / ("nexus_renorm_" + std::to_string(getpid()) + ".db");
+    std::filesystem::remove(temp_file);
+    const std::string upper = std::string("\xC3\x9C") + "ber";  // Über
+    const std::string lower = std::string("\xC3\xBC") + "ber";  // über
+    {
+        nexus::index::Database db(temp_file.string());
+        assert(db.open());
+        db.close();
+    }
+    {  // back to schema 4 with a row as the old ASCII-only lower() left it
+        sqlite3* raw = nullptr;
+        assert(sqlite3_open(temp_file.string().c_str(), &raw) == SQLITE_OK);
+        const std::string sql = "DELETE FROM schema_version WHERE version = 5;"
+                                "INSERT INTO usage_events (app_id, query, query_norm) VALUES ('old.app', ' " +
+                                upper + " ', '" + upper + "');";
+        assert(sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(raw);
+    }
+    nexus::index::Database db(temp_file.string());
+    assert(db.open());
+    assert(db.schema_version() == 5);
+    assert(db.get_usage_counts(lower).at("old.app").count == 1);
+    assert(db.get_usage_counts(upper).empty());
+    std::filesystem::remove(temp_file);
 }
 
 }  // namespace
@@ -559,6 +587,7 @@ int main() {
     test_busy_timeout_lowered_after_open();
     test_two_instances_sequential();
     test_files_migration_from_v1();
+    test_usage_renormalized_from_v4();
 
     std::cout << "All database migration tests passed successfully!\n";
     return 0;

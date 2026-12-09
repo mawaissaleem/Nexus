@@ -310,6 +310,24 @@ int main() {
         fs::remove_all(work);
     }
 
+    // A name with invalid UTF-8 bytes still reaches the fuzzy matcher: the SQL prefilter must not drop it
+    {
+        Database files(":memory:");
+        assert(files.open());
+        // LIKE reads the stray lead bytes as one character and loses the valid "\xC3\x80" at the end
+        const std::string bad_name = std::string("\xC3") + "a\xC3\xC0\xC3\x80\x80";
+        const std::string utf8_name = std::string("\xC3\x9C") + "bung.txt";
+        const std::string folded_query = std::string("\xC3\xBC") + "b";
+        assert(files.replace_files({{"/a/" + bad_name, bad_name, false, false},
+                                    {"/a/" + utf8_name, utf8_name, false, false},
+                                    {"/a/other.txt", "other.txt", false, false}}));
+        const auto hits = files.find_files("\xC3\x80");
+        CHECK_EQ(hits.size(), static_cast<size_t>(1));
+        CHECK_EQ(hits[0].name, bad_name);
+        CHECK_EQ(files.find_files(folded_query).size(), static_cast<size_t>(1));  // folded ü finds Übung
+        CHECK_EQ(files.find_files("zzz").size(), static_cast<size_t>(0));         // still cuts non-matches
+    }
+
     std::cout << "All Database tests passed successfully!\n";
     return 0;
 }

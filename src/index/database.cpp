@@ -41,6 +41,58 @@ bool directory_writable(const std::string& db_file) {
     return ::access(dir.c_str(), W_OK) == 0;
 }
 
+// SQL function behind the find_files prefilter: are the bytes of `needle` a subsequence of `haystack`?
+// Plain bytes, so names with invalid UTF-8 (which LIKE would mis-read) still reach the fuzzy matcher.
+void subsequence_sql(sqlite3_context* ctx, int, sqlite3_value** argv) {
+    const auto* needle = static_cast<const unsigned char*>(sqlite3_value_blob(argv[0]));
+    const int needle_size = sqlite3_value_bytes(argv[0]);
+    const auto* haystack = static_cast<const unsigned char*>(sqlite3_value_blob(argv[1]));
+    const int haystack_size = sqlite3_value_bytes(argv[1]);
+    int matched = 0;
+    for (int i = 0; i < haystack_size && matched < needle_size; ++i) {
+        if (haystack[i] == needle[matched]) ++matched;
+    }
+    sqlite3_result_int(ctx, matched == needle_size ? 1 : 0);
+}
+
+// Same normalisation as core::Query::normalized() (trim every isspace, then lower-case), so the
+// stored key matches what get_usage_counts() is later called with. SQL trim() strips only ' '.
+std::string normalize_usage_query(const std::string& query_text) {
+    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    const auto first = std::find_if_not(query_text.begin(), query_text.end(), is_space);
+    const auto last = std::find_if_not(query_text.rbegin(), query_text.rend(), is_space).base();
+    const std::string trimmed = first < last ? std::string(first, last) : std::string();
+    return utils::FuzzyMatcher::to_lower(trimmed);
+}
+
+// Rows written by older builds were lower-cased by SQLite (ASCII only), so "Über" never matches "über".
+bool renormalize_usage_queries(sqlite3* db) {
+    sqlite3_stmt* select = nullptr;
+    sqlite3_stmt* update = nullptr;
+    const bool prepared =
+        sqlite3_prepare_v2(db, "SELECT id, query, query_norm FROM usage_events;", -1, &select, nullptr) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, "UPDATE usage_events SET query_norm = ?1 WHERE id = ?2;", -1, &update, nullptr) ==
+            SQLITE_OK;
+    bool ok = prepared;
+    int select_rc = SQLITE_DONE;
+    while (ok && (select_rc = sqlite3_step(select)) == SQLITE_ROW) {
+        const unsigned char* query = sqlite3_column_text(select, 1);
+        const unsigned char* stored = sqlite3_column_text(select, 2);
+        const char* query_text = query ? reinterpret_cast<const char*>(query) : "";
+        const std::string norm = normalize_usage_query(query_text);
+        if (stored && norm == reinterpret_cast<const char*>(stored)) continue;
+
+        sqlite3_bind_text(update, 1, norm.c_str(), static_cast<int>(norm.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(update, 2, sqlite3_column_int64(select, 0));
+        ok = sqlite3_step(update) == SQLITE_DONE;
+        sqlite3_reset(update);
+    }
+    sqlite3_finalize(select);
+    sqlite3_finalize(update);
+    // A read error ends the loop early; fail so the migration rolls back instead of recording a partial re-fold.
+    return ok && select_rc == SQLITE_DONE;
+}
+
 }  // namespace
 
 Database::Database(std::string db_path) : db_path_(std::move(db_path)) {
@@ -165,6 +217,12 @@ const std::vector<Migration>& default_migrations() {
                 CREATE INDEX IF NOT EXISTS idx_usage_query_norm_ts ON usage_events(query_norm, app_id, timestamp);
                 DROP INDEX IF EXISTS idx_usage_query_norm;
             )"
+        },
+        {
+            5,
+            "re-normalize usage queries with unicode case folding",
+            "",
+            renormalize_usage_queries
         }
     };
     // clang-format on
@@ -325,6 +383,14 @@ utils::Status Database::open(MemoryFallback fallback) {
         int rc = sqlite3_open(path.c_str(), &db_);
         if (rc == SQLITE_OK) {
             sqlite3_busy_timeout(db_, 5000);
+            int function_flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC;
+#ifdef SQLITE_INNOCUOUS
+            function_flags |= SQLITE_INNOCUOUS;
+#endif
+            if (sqlite3_create_function(db_, "nexus_subsequence", 2, function_flags, nullptr, subsequence_sql, nullptr,
+                                        nullptr) != SQLITE_OK) {
+                NEXUS_LOG_WARN("Could not register the file search function: " + std::string(sqlite3_errmsg(db_)));
+            }
             // A file this user can't write still opens, read-only, and would then drop every write without a word.
             // Same for a folder it can't write: sqlite can't create the journal there, so every write fails later.
             if (sqlite3_db_readonly(db_, "main") == 1) {
@@ -589,29 +655,19 @@ std::vector<FileEntry> Database::find_files(const std::string& pattern) {
     std::vector<FileEntry> results;
     if (pattern.empty()) return results;
 
-    // "abc" -> %a%b%c% (with LIKE wildcards escaped): a subsequence test, evaluated inside SQLite.
-    // '%' goes after each whole UTF-8 character, never between its bytes: SQLite reads LIKE patterns per code point.
     const std::string lower = utils::FuzzyMatcher::to_lower(pattern);
-    std::string like = "%";
-    for (size_t i = 0; i < lower.size(); ++i) {
-        const char c = lower[i];
-        if (c == '%' || c == '_' || c == '\\') like.push_back('\\');
-        like.push_back(c);
-        const bool next_is_continuation =
-            i + 1 < lower.size() && (static_cast<unsigned char>(lower[i + 1]) & 0xC0) == 0x80;
-        if (!next_is_continuation) like.push_back('%');
-    }
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return results;
 
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_, "SELECT path, name, is_dir, is_root FROM files WHERE name_lower LIKE ?1 ESCAPE '\\';",
-                           -1, &stmt, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db_,
+                           "SELECT path, name, is_dir, is_root FROM files WHERE nexus_subsequence(?1, name_lower);", -1,
+                           &stmt, nullptr) != SQLITE_OK) {
         NEXUS_LOG_ERROR("Failed to query file index: " + std::string(sqlite3_errmsg(db_)));
         return results;
     }
-    sqlite3_bind_text(stmt, 1, like.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 1, lower.c_str(), static_cast<int>(lower.size()), SQLITE_TRANSIENT);
     auto text = [&](int col) {
         const unsigned char* v = sqlite3_column_text(stmt, col);
         return v ? std::string(reinterpret_cast<const char*>(v)) : std::string();
@@ -627,13 +683,7 @@ bool Database::record_usage(const std::string& app_id, const std::string& query_
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
 
-    // Same normalisation as core::Query::normalized() (trim every isspace, then lower-case), so the
-    // stored key matches what get_usage_counts() is later called with. SQL trim() strips only ' '.
-    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
-    const auto first = std::find_if_not(query_text.begin(), query_text.end(), is_space);
-    const auto last = std::find_if_not(query_text.rbegin(), query_text.rend(), is_space).base();
-    const std::string trimmed = first < last ? std::string(first, last) : std::string();
-    const std::string norm = utils::FuzzyMatcher::to_lower(trimmed);
+    const std::string norm = normalize_usage_query(query_text);
 
     const char* sql = "INSERT INTO usage_events (app_id, query, query_norm) VALUES (?, ?, ?);";
     sqlite3_stmt* stmt = nullptr;
