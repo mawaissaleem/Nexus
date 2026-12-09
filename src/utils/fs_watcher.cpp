@@ -23,8 +23,10 @@ std::string system_watch_limit() {
 
 }  // namespace
 
-FsWatcher::FsWatcher(EventsHandler on_events, std::function<void()> on_overflow, size_t max_watches)
-    : on_events_(std::move(on_events)), on_overflow_(std::move(on_overflow)), max_watches_(max_watches) {}
+FsWatcher::FsWatcher(EventsHandler on_events, std::function<void()> on_overflow, size_t max_watches,
+                     uint32_t extra_mask)
+    : on_events_(std::move(on_events)), on_overflow_(std::move(on_overflow)), max_watches_(max_watches),
+      extra_mask_(extra_mask) {}
 
 FsWatcher::~FsWatcher() { stop(); }
 
@@ -75,8 +77,9 @@ FsWatcher::AddResult FsWatcher::add_watch(const std::string& dir) {
     if (max_watches_ > 0 && watches_.size() >= max_watches_) {
         err = ENOSPC;
     } else {
-        wd = ::inotify_add_watch(inotify_fd_, dir.c_str(),
-                                 IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ONLYDIR | IN_DONT_FOLLOW);
+        const uint32_t mask =
+            IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ONLYDIR | IN_DONT_FOLLOW | extra_mask_;
+        wd = ::inotify_add_watch(inotify_fd_, dir.c_str(), mask);
         err = errno;
     }
     if (wd >= 0) {

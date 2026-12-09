@@ -66,11 +66,32 @@ int main() {
 
     // subdirectory (id kde-foo), including a directory created after start
     write_desktop(sys / "kde", "foo.desktop", "Kde Foo");
-    assert(wait_until([&] { return name_of(ix, "foo") == "Kde Foo"; }));
+    assert(wait_until([&] { return name_of(ix, "kde-foo") == "Kde Foo"; }));
     write_desktop(sys / "newsub", "bar.desktop", "Bar");
-    assert(wait_until([&] { return name_of(ix, "bar") == "Bar"; }));
+    assert(wait_until([&] { return name_of(ix, "newsub-bar") == "Bar"; }));
     write_desktop(sys / "newsub", "baz.desktop", "Baz");  // newsub is watched now
-    assert(wait_until([&] { return name_of(ix, "baz") == "Baz"; }));
+    assert(wait_until([&] { return name_of(ix, "newsub-baz") == "Baz"; }));
+
+    // in-place edit (no create, no rename): only the close-after-write event reveals it
+    {
+        std::ofstream edit(sys / "base.desktop", std::ios::trunc);
+        edit << "[Desktop Entry]\nType=Application\nName=Base Edited\nExec=x\n";
+    }
+    assert(wait_until([&] { return name_of(ix, "base") == "Base Edited"; }));
+    {
+        std::ofstream edit(sys / "kde" / "foo.desktop", std::ios::trunc);
+        edit << "[Desktop Entry]\nType=Application\nName=Kde Foo Edited\nExec=x\n";
+    }
+    assert(wait_until([&] { return name_of(ix, "kde-foo") == "Kde Foo Edited"; }));
+
+    // created empty, content arrives well after the debounce window
+    {
+        std::ofstream late(sys / "late.desktop");
+        late.flush();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        late << "[Desktop Entry]\nType=Application\nName=Late\nExec=x\n";
+    }
+    assert(wait_until([&] { return name_of(ix, "late") == "Late"; }));
 
     // remove: gone from memory and from the DB cache a restart would load
     fs::remove(sys / "added.desktop");
@@ -123,7 +144,7 @@ int main() {
         write_desktop(real, "dot.desktop", "Dot");
         assert(wait_until([&] { return name_of(linked, "dot") == "Dot"; }));
         write_desktop(real / "sub", "deep.desktop", "Deep");
-        assert(wait_until([&] { return name_of(linked, "deep") == "Deep"; }));
+        assert(wait_until([&] { return name_of(linked, "sub-deep") == "Deep"; }));
     }
     // link and target both configured: the same inotify watch twice is harmless
     {

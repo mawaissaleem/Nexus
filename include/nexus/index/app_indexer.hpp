@@ -23,7 +23,7 @@ public:
     // calls (tray rebuild vs. watcher) run one after the other, so the later scan always lands last.
     size_t rebuild_index();
 
-    // Keeps the index current: a .desktop file added/removed/renamed in any app directory (or its subdirectories)
+    // Keeps the index current: a .desktop file added/removed/renamed/edited in place in any app directory (or its subdirectories)
     // triggers a debounced full rebuild_index() on the watcher thread. Directories that do not exist yet are
     // only picked up by the next rebuild/restart. Returns false if the OS refuses to watch. Call from one thread.
     bool start_watching();

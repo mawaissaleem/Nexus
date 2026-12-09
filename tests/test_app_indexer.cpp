@@ -225,6 +225,28 @@ int main() {
         assert(!find(*m.get_applications(), "keep"));
     }
 
+    // Subdirectory files get a spec ID (kde/foo.desktop -> kde-foo), so same-stem files do not mask each other.
+    {
+        const fs::path usr = root / "id_user", sys = root / "id_sys";
+        write_desktop(sys, "foo", "Top Foo");
+        write_desktop(sys / "kde", "foo", "Kde Foo");
+        write_desktop(sys / "a" / "b", "deep", "Deep");
+        write_desktop(usr / "kde", "foo", "User Kde Foo");
+        AppIndexer ids(nullptr, std::vector<fs::path>{usr, sys});
+        assert(ids.rebuild_index() == 3);
+        const auto& apps = *ids.get_applications();
+        assert(find(apps, "foo") && find(apps, "foo")->name == "Top Foo");
+        assert(find(apps, "kde-foo") && find(apps, "kde-foo")->name == "User Kde Foo");  // data-dir priority kept
+        assert(find(apps, "a-b-deep"));
+
+        // a hidden kde/foo.desktop hides kde-foo from lower dirs, never the unrelated top-level foo
+        write_desktop(usr / "kde", "foo", "U", "Hidden=true\n");
+        ids.rebuild_index();
+        const auto& after = *ids.get_applications();
+        assert(!find(after, "kde-foo"));
+        assert(find(after, "foo") && find(after, "foo")->name == "Top Foo");
+    }
+
     // restore env
     restore_env("HOME", old_home, s_home);
     restore_env("XDG_DATA_HOME", old_xdh, s_xdh);

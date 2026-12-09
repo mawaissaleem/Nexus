@@ -1,6 +1,7 @@
 #include "nexus/index/app_indexer.hpp"
 #include "nexus/utils/logger.hpp"
 #include "nexus/utils/xdg.hpp"
+#include <algorithm>
 #include <unordered_set>
 #include <cstdlib>
 #include <sstream>
@@ -84,12 +85,12 @@ size_t AppIndexer::rebuild_index() {
         for (; !ec && it != end; it.increment(ec)) {
             const auto& entry = *it;
             if (entry.is_regular_file(ec) && entry.path().extension() == ".desktop") {
-                std::string id = entry.path().stem().string();
+                const std::string id = DesktopEntry::desktop_id(entry.path(), dir);
                 if (seen_ids.count(id)) {
                     continue;  // earlier directories (e.g. user overrides) have priority
                 }
 
-                auto parsed = DesktopEntry::parse(entry.path());
+                auto parsed = DesktopEntry::parse(entry.path(), dir);
                 if (!parsed) {
                     NEXUS_LOG_WARN("Unparseable desktop file, not masking lower-priority copies: " +
                                    entry.path().string());
@@ -142,6 +143,7 @@ bool AppIndexer::start_watching() {
         watch_directories();
         rebuild_index();
     };
+    constexpr size_t no_watch_cap = 0;
     watcher_ = std::make_unique<utils::FsWatcher>(
         [rebuild](const std::vector<utils::FsEvent>& events) {
             for (const auto& ev : events) {
@@ -153,7 +155,8 @@ bool AppIndexer::start_watching() {
                 }
             }
         },
-        rebuild);
+        rebuild, no_watch_cap,
+        IN_CLOSE_WRITE);  // a file created empty and written later, or edited in place, raises no other event
     if (!watcher_->start(false)) {
         watcher_.reset();
         return false;

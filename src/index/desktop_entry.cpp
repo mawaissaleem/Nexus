@@ -46,7 +46,14 @@ bool parse_bool(std::string_view s) {
 
 }  // namespace
 
-std::optional<DesktopEntry> DesktopEntry::parse(const std::filesystem::path& path) {
+std::string DesktopEntry::desktop_id(const std::filesystem::path& path, const std::filesystem::path& apps_dir) {
+    std::string id = path.lexically_relative(apps_dir).replace_extension().string();
+    std::replace(id.begin(), id.end(), '/', '-');
+    return id;
+}
+
+std::optional<DesktopEntry> DesktopEntry::parse(const std::filesystem::path& path,
+                                                const std::filesystem::path& apps_dir) {
     std::ifstream file(path);
     if (!file.is_open()) {
         return std::nullopt;
@@ -54,7 +61,7 @@ std::optional<DesktopEntry> DesktopEntry::parse(const std::filesystem::path& pat
 
     DesktopEntry entry;
     entry.desktop_file = path.string();
-    entry.id = path.stem().string();
+    entry.id = desktop_id(path, apps_dir.empty() ? path.parent_path() : apps_dir);
 
     std::string line;
     bool in_desktop_entry_section = false;

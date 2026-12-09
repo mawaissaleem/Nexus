@@ -33,6 +33,16 @@ int main() {
             << "NoDisplay=false\n";
     }
 
+    // Spec ID of a file in a subdirectory of the applications dir.
+    std::filesystem::create_directories(temp_dir / "kde");
+    std::ofstream(temp_dir / "kde" / "foo.desktop") << "[Desktop Entry]\nType=Application\nName=F\nExec=f\n";
+    auto sub_entry = DesktopEntry::parse(temp_dir / "kde" / "foo.desktop", temp_dir);
+    assert(sub_entry && sub_entry->id == "kde-foo");
+    auto own_dir_entry = DesktopEntry::parse(temp_dir / "kde" / "foo.desktop");  // no apps dir: plain stem
+    assert(own_dir_entry && own_dir_entry->id == "foo");
+    assert(DesktopEntry::desktop_id("/a/applications/kde/foo.desktop", "/a/applications") == "kde-foo");
+    assert(DesktopEntry::desktop_id("/a/applications/foo.desktop", "/a/applications") == "foo");
+
     auto parsed = DesktopEntry::parse(test_desktop_file);
     assert(parsed.has_value());
     assert(parsed->name == "Test Editor");

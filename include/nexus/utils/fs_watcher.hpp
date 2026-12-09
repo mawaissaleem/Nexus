@@ -12,8 +12,8 @@
 
 namespace nexus::utils {
 
-// One directory-entry change. `mask` holds raw inotify bits (IN_CREATE, IN_DELETE, IN_MOVED_FROM, IN_MOVED_TO,
-// IN_ISDIR); `dir` is the path exactly as it was given to add_watch().
+// One directory-entry change. `mask` holds raw inotify bits (the default create/delete/move bits, IN_ISDIR, and any
+// extra_mask bits); `dir` is the path exactly as it was given to add_watch().
 struct FsEvent {
     std::string dir;
     std::string name;
@@ -30,7 +30,9 @@ public:
     // `on_events` runs on the watcher thread (it may call add_watch / remove_watches_under); exceptions are caught
     // and logged. `on_overflow` runs on the watcher thread when the kernel queue overflowed (events were lost).
     // `max_watches` > 0 caps the watches this object holds (on top of the kernel's fs.inotify.max_user_watches).
-    FsWatcher(EventsHandler on_events, std::function<void()> on_overflow, size_t max_watches = 0);
+    // `extra_mask` adds raw inotify bits to the default create/delete/move set (e.g. IN_CLOSE_WRITE).
+    FsWatcher(EventsHandler on_events, std::function<void()> on_overflow, size_t max_watches = 0,
+              uint32_t extra_mask = 0);
     ~FsWatcher();
     FsWatcher(const FsWatcher&) = delete;
     FsWatcher& operator=(const FsWatcher&) = delete;
@@ -58,6 +60,7 @@ private:
     EventsHandler on_events_;
     std::function<void()> on_overflow_;
     size_t max_watches_;
+    uint32_t extra_mask_;
 
     int inotify_fd_{-1};
     int wake_fd_{-1};
