@@ -2,6 +2,7 @@
 // memory. Temp HOME and XDG dirs per process, so the real config and data dirs are never read or written.
 #include "check.hpp"
 #include "nexus/app/services.hpp"
+#include "nexus/index/database_migrations.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -76,6 +77,19 @@ int main() {
         CHECK_EQ(static_cast<int>(std::count(text.begin(), text.end(), '\n')), 1);
         CHECK_EQ(text.substr(text.rfind('\n') + 1), std::string("Bind a key"));
         app::shutdown_services(s);
+    }
+
+    // A database that can't be opened at all (file and memory both fail): the notice says so in plain words.
+    {
+        core::ConfigManager config((root / "config" / "config.json").string());
+        core::AliasManager aliases((root / "config" / "aliases.json").string());
+        index::Database dead((root / "dead.db").string());
+        index::internal::set_database_migrations_for_testing(dead, {{1, "broken", "THIS IS NOT SQL;"}});
+        assert(!dead.open());
+        const std::string text = app::startup_problems(config, aliases, dead);
+        assert(has(text, "can't open its database") && has(text, "history is not saved"));
+        assert(has(text, "not even one in memory") || has(text, "in-memory fallback failed too"));
+        CHECK_EQ(static_cast<int>(std::count(text.begin(), text.end(), '\n')), 0);
     }
 
     fs::remove_all(root);

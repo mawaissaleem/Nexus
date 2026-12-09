@@ -250,10 +250,15 @@ bool bootstrap_schema(sqlite3* db) {
 
 }  // namespace
 
-bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
+bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations, std::string* error) {
+    // sqlite's own message is gone after ROLLBACK, so each failure names its reason here first.
+    auto fail = [error](std::string reason) {
+        if (error) *error = std::move(reason);
+        return false;
+    };
     if (!db) {
         NEXUS_LOG_ERROR("run_migrations called with null database handle");
-        return false;
+        return fail("no database handle");
     }
 
     if (!validate_migrations(migrations)) {
@@ -261,13 +266,13 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
     }
 
     if (!bootstrap_schema(db)) {
-        return false;
+        return fail(sqlite3_errmsg(db));
     }
 
     int current_version = get_schema_version(db);
     if (current_version < 0) {
         NEXUS_LOG_ERROR("Failed to query schema version from database: " + std::string(sqlite3_errmsg(db)));
-        return false;
+        return fail(sqlite3_errmsg(db));
     }
 
     int max_known_version = migrations.back().version;
@@ -276,7 +281,7 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
         NEXUS_LOG_ERROR("Database schema version (" + std::to_string(current_version) +
                         ") is newer than newest supported migration version (" + std::to_string(max_known_version) +
                         "). Aborting.");
-        return false;
+        return fail("its schema is newer than this Nexus");
     }
 
     for (const auto& migration : migrations) {
@@ -289,8 +294,9 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
         if (rc != SQLITE_OK) {
             NEXUS_LOG_ERROR("Failed to begin immediate transaction for migration " + std::to_string(migration.version) +
                             ": " + (err_msg ? err_msg : "unknown error"));
+            const std::string reason = err_msg ? err_msg : "unknown error";
             if (err_msg) sqlite3_free(err_msg);
-            return false;
+            return fail(reason);
         }
 
         // Re-read current schema version inside transaction to handle races
@@ -298,8 +304,9 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
         if (version_in_tx < 0) {
             NEXUS_LOG_ERROR("Failed to query schema version inside transaction for migration " +
                             std::to_string(migration.version) + ": " + std::string(sqlite3_errmsg(db)));
+            const std::string reason = sqlite3_errmsg(db);
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return false;
+            return fail(reason);
         }
 
         if (version_in_tx >= migration.version) {
@@ -313,17 +320,20 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
             if (rc != SQLITE_OK) {
                 NEXUS_LOG_ERROR("Failed to execute SQL for migration " + std::to_string(migration.version) + ": " +
                                 (err_msg ? err_msg : "unknown error"));
+                const std::string reason = err_msg ? err_msg : "unknown error";
                 if (err_msg) sqlite3_free(err_msg);
                 sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-                return false;
+                return fail("upgrade " + std::to_string(migration.version) + " failed: " + reason);
             }
         }
 
         if (migration.step) {
             if (!migration.step(db)) {
                 NEXUS_LOG_ERROR("Step function failed for migration " + std::to_string(migration.version));
+                std::string reason = "upgrade " + std::to_string(migration.version) + " failed";
+                if (sqlite3_errcode(db) != SQLITE_OK) reason += ": " + std::string(sqlite3_errmsg(db));
                 sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-                return false;
+                return fail(reason);
             }
         }
 
@@ -333,18 +343,20 @@ bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations) {
         if (rc != SQLITE_OK) {
             NEXUS_LOG_ERROR("Failed to record schema version " + std::to_string(migration.version) + ": " +
                             (err_msg ? err_msg : "unknown error"));
+            const std::string reason = err_msg ? err_msg : "unknown error";
             if (err_msg) sqlite3_free(err_msg);
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return false;
+            return fail(reason);
         }
 
         rc = sqlite3_exec(db, "COMMIT;", nullptr, nullptr, &err_msg);
         if (rc != SQLITE_OK) {
             NEXUS_LOG_ERROR("Failed to commit migration " + std::to_string(migration.version) + ": " +
                             (err_msg ? err_msg : "unknown error"));
+            const std::string reason = err_msg ? err_msg : "unknown error";
             if (err_msg) sqlite3_free(err_msg);
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return false;
+            return fail(reason);
         }
 
         current_version = migration.version;
@@ -414,11 +426,9 @@ utils::Status Database::open(MemoryFallback fallback) {
     };
 
     auto finish_open = [this](const std::string& path) -> utils::Status {
-        if (!init_schema()) {
-            // Newer-schema and similar refusals are not sqlite errors, so errmsg has nothing useful to say.
-            std::string reason = sqlite3_errmsg(db_);
-            if (sqlite3_errcode(db_) == SQLITE_OK)
-                reason = "its schema is newer than this Nexus or could not be upgraded";
+        std::string reason;
+        if (!init_schema(&reason)) {
+            if (reason.empty()) reason = "its schema could not be set up";
             sqlite3_close(db_);
             db_ = nullptr;
             return utils::Status::error("can't use the database " + path + ": " + reason);
@@ -428,9 +438,18 @@ utils::Status Database::open(MemoryFallback fallback) {
     };
 
     persistence_ = {};
+    // A database that never opened keeps its reason so the start notice can show it.
+    open_error_ = {};
+    auto remember_failure = [this](utils::Status failure) {
+        open_error_ = failure;
+        return failure;
+    };
     utils::Status unusable;
     if (no_data_dir_) {
         unusable = utils::Status::error("can't find the database: HOME and XDG_DATA_HOME are unset or relative");
+    } else if (db_path_ == ":memory:" && fallback == MemoryFallback::refuse) {
+        // Asked for memory on purpose, but this caller needs the changes saved on disk.
+        unusable = utils::Status::error("can't keep changes: this database lives only in memory");
     } else if (!try_open_path(db_path_)) {
         unusable = utils::Status::error("can't open the database " + db_path_ + ": " + reason);
     } else {
@@ -439,7 +458,7 @@ utils::Status Database::open(MemoryFallback fallback) {
         if (ready) return ready;
         unusable = ready;  // corrupt file or newer schema
     }
-    if (fallback == MemoryFallback::refuse) return unusable;
+    if (fallback == MemoryFallback::refuse) return remember_failure(unusable);
 
     // Never fall back to cwd or /tmp: a planted DB there could inject exec lines.
     NEXUS_LOG_WARN(unusable.message() + "; using an in-memory database");
@@ -447,15 +466,20 @@ utils::Status Database::open(MemoryFallback fallback) {
         const utils::Status memory = finish_open(":memory:");
         if (!memory) {
             // the DB is closed again: report the original problem, not a stale "using memory" state
-            return utils::Status::error(unusable.message() +
-                                        "; the in-memory fallback failed too: " + memory.message());
+            return remember_failure(
+                utils::Status::error(unusable.message() + "; the in-memory fallback failed too: " + memory.message()));
         }
         persistence_ = unusable;
         return memory;
     }
 
     NEXUS_LOG_ERROR("Failed to initialize any SQLite database backend.");
-    return utils::Status::error("can't open any SQLite database, not even one in memory");
+    return remember_failure(utils::Status::error("can't open any SQLite database, not even one in memory"));
+}
+
+utils::Status Database::open_error() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return open_error_;
 }
 
 utils::Status Database::persistence() const {
@@ -478,10 +502,10 @@ int Database::schema_version() const {
     return v < 0 ? 0 : v;
 }
 
-bool Database::init_schema() {
+bool Database::init_schema(std::string* error) {
     if (!db_) return false;
     const auto& migrations = custom_migrations_.has_value() ? *custom_migrations_ : default_migrations();
-    return run_migrations(db_, migrations);
+    return run_migrations(db_, migrations, error);
 }
 
 bool Database::save_applications(const std::vector<DesktopEntry>& entries) {

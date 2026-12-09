@@ -27,8 +27,8 @@ bool validate_migrations(const std::vector<Migration>& migrations);
 // Returns the current schema version (-1 on query error, 0 if empty or table has no rows).
 int get_schema_version(sqlite3* db);
 
-// Runs the given migrations on db transactionally.
-bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations);
+// Runs the given migrations on db transactionally. On failure `error` (if given) gets the reason.
+bool run_migrations(sqlite3* db, const std::vector<Migration>& migrations, std::string* error = nullptr);
 
 // Returns the default Nexus migrations list.
 const std::vector<Migration>& default_migrations();

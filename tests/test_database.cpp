@@ -246,6 +246,16 @@ int main() {
         fs::remove_all(d);
     }
 
+    // An explicit memory database that must be saved: the reason is about memory, not HOME or XDG.
+    {
+        Database mem(":memory:");
+        const auto refused = mem.open(Database::MemoryFallback::refuse);
+        assert(!refused && !mem.is_open());
+        assert(has(refused.message(), "in memory") && !has(refused.message(), "HOME"));
+        Database allowed(":memory:");
+        assert(allowed.open() && allowed.is_open());
+    }
+
     // No usable data dir (unset or relative HOME and XDG_DATA_HOME): in-memory DB, never a file in /tmp or cwd.
     {
         namespace fs = std::filesystem;

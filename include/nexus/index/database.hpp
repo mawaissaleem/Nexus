@@ -29,6 +29,8 @@ public:
     utils::Status open(MemoryFallback fallback = MemoryFallback::allow);
     // After open() fell back to memory: which file could not be used and why (nothing is saved). Ok otherwise.
     [[nodiscard]] utils::Status persistence() const;
+    // Why the last open() left the database closed. Ok when it opened.
+    [[nodiscard]] utils::Status open_error() const;
     void close();
     [[nodiscard]] bool is_open() const noexcept { return db_ != nullptr; }
 
@@ -77,11 +79,12 @@ public:
 
 private:
     // Initialize tables and apply migrations (caller must hold mutex_)
-    bool init_schema();
+    bool init_schema(std::string* error);
 
     std::string db_path_;      // the file asked for; stays the real path after a fallback so messages name it
     bool no_data_dir_{false};  // the default path was wanted, but HOME and XDG_DATA_HOME gave no usable dir
     utils::Status persistence_;
+    utils::Status open_error_;
     sqlite3* db_{nullptr};
     mutable std::mutex mutex_;
     std::optional<std::vector<Migration>> custom_migrations_;

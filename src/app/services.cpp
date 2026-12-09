@@ -68,7 +68,11 @@ std::string startup_problems(const core::ConfigManager& config, const core::Alia
     if (!config.load_status()) lines.push_back(config.load_status().message());
     if (!aliases.load_status()) lines.push_back(aliases.load_status().message());
     const utils::Status persisted = db.persistence();
-    if (!persisted) lines.push_back(persisted.message() + "; history is not saved until Nexus can use it");
+    if (!db.is_open()) {
+        lines.push_back("Nexus can't open its database (" + db.open_error().message() + "); history is not saved");
+    } else if (!persisted) {
+        lines.push_back(persisted.message() + "; history is not saved until Nexus can use it");
+    }
     if (!shortcut_hint.empty()) lines.push_back(shortcut_hint);
 
     std::string text;

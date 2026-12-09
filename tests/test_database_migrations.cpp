@@ -365,6 +365,29 @@ void test_newer_than_binary() {
         assert(!db.is_open());
     }
 
+    // A failing migration reports sqlite's own message, not a guess about the schema.
+    {
+        TempDbFile broken;
+        nexus::index::Database db(broken.string());
+        nexus::index::internal::set_database_migrations_for_testing(
+            db, {{1, "bad", "CREATE TABLE t (id INTEGER); SELECT * FROM no_such_table_here;"}});
+        const auto refused = db.open(nexus::index::Database::MemoryFallback::refuse);
+        assert(!refused && !db.is_open());
+        assert(refused.message().find("no_such_table_here") != std::string::npos);
+    }
+
+    // A failing step function reports its own sqlite error too.
+    {
+        TempDbFile stepped;
+        nexus::index::Database db(stepped.string());
+        auto step = [](sqlite3* handle) {
+            return sqlite3_exec(handle, "SELECT * FROM missing_step_table;", nullptr, nullptr, nullptr) == SQLITE_OK;
+        };
+        nexus::index::internal::set_database_migrations_for_testing(db, {{1, "step", "", step}});
+        const auto refused = db.open(nexus::index::Database::MemoryFallback::refuse);
+        assert(!refused && refused.message().find("missing_step_table") != std::string::npos);
+    }
+
     // By default it runs on memory and says which file it left alone and why, instead of having no database.
     {
         nexus::index::Database db(temp_file.string());
