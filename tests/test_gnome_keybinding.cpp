@@ -100,6 +100,33 @@ int main() {
         assert(!setup_gnome_shortcut("Ctrl+Alt+Space", "/usr/bin/nexus", f.fn()).ok);
     }
 
+    // Settings changes the shortcut: only the Nexus binding is rewritten, nothing else.
+    {
+        Fake f(std::string("['/other/custom0/', '") + kNexusPath + "']\n");
+        const auto r = update_gnome_binding("Ctrl+Alt+M", f.fn());
+        assert(r && r->ok);
+        assert(f.sets.size() == 1);
+        assert(f.sets[0][1].find(kNexusPath) != std::string::npos);
+        assert(f.sets[0][2] == "binding" && f.sets[0][3] == "'<Control><Alt>m'");
+    }
+    // No Nexus entry (or unreadable gsettings): nothing to update, nothing written.
+    {
+        Fake f("['/other/custom0/']\n");
+        assert(!update_gnome_binding("Ctrl+Alt+M", f.fn()));
+        assert(f.sets.empty());
+        Fake g("", true);
+        assert(!update_gnome_binding("Ctrl+Alt+M", g.fn()));
+    }
+    // Refused key or refused write: reported so the dialog can tell the user.
+    {
+        Fake f(std::string("['") + kNexusPath + "']\n");
+        const auto r = update_gnome_binding("Alt+Space", f.fn());
+        assert(r && !r->ok && f.sets.empty());
+        Fake g(std::string("['") + kNexusPath + "']\n", false, true);
+        const auto w = update_gnome_binding("Ctrl+Alt+M", g.fn());
+        assert(w && !w->ok);
+    }
+
     std::cout << "All GNOME keybinding tests passed successfully!\n";
     return 0;
 }

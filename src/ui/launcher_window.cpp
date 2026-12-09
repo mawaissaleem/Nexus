@@ -239,21 +239,23 @@ QScreen* LauncherWindow::target_screen() {
     return screen ? screen : QGuiApplication::primaryScreen();
 }
 
+QPoint launcher_position(const QRect& available, int window_width) {
+    const int x = available.x() + (available.width() - window_width) / 2;
+    const int y = available.y() + available.height() / 4;
+    return {x, y};
+}
+
 void LauncherWindow::center_on_screen() {
     QScreen* screen = target_screen();
     if (!screen) return;
 
     // Width is re-fitted for this screen: it may differ from the one used at construction.
     fit_width();
-    QRect geom = screen->geometry();
-    const int x = geom.x() + (geom.width() - width()) / 2;
-    int y = geom.y() + (geom.height() / 4);  // Position in upper third of active monitor
-
     // Update screen and geometry
     if (windowHandle()) {
         windowHandle()->setScreen(screen);
     }
-    move(x, y);
+    move(launcher_position(screen->availableGeometry(), width()));
 }
 
 void LauncherWindow::show_launcher() {

@@ -151,6 +151,11 @@ private:
         if (!shortcut_mgr_.apply_shortcut(text)) {
             return utils::Status::error("saved " + text + ", but can't grab it: global shortcuts don't work here");
         }
+        if (shortcut_mgr_.backend() == utils::HotkeyBackend::GnomeCustom) {
+            // An existing GNOME keybinding of ours would keep the old key; move it too.
+            const auto updated = core::update_gnome_binding(text, core::system_gsettings());
+            if (updated && !updated->ok) return utils::Status::error("saved " + text + ", but " + updated->message);
+        }
         return {};
     }
 

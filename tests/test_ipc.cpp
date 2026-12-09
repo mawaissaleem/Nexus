@@ -8,9 +8,11 @@
 #include <QString>
 #include <QTimer>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <sys/socket.h>
 #include <unistd.h>
 
 using namespace nexus;
@@ -21,14 +23,47 @@ int main(int argc, char** argv) {
 
     // Name choice is pure: a usable runtime dir wins, otherwise the name carries the uid. No socket is touched.
     const std::string run_dir = std::filesystem::temp_directory_path().string();
-    CHECK_EQ(ui::ipc_socket_name_for(run_dir.c_str(), 1234).toStdString(), run_dir + "/nexus_launcher_ipc");
-    CHECK_EQ(ui::ipc_socket_name_for(nullptr, 1234).toStdString(), std::string("nexus_launcher_ipc_1234"));
-    CHECK_EQ(ui::ipc_socket_name_for("", 1234).toStdString(), std::string("nexus_launcher_ipc_1234"));
-    CHECK_EQ(ui::ipc_socket_name_for("relative/dir", 7).toStdString(), std::string("nexus_launcher_ipc_7"));
-    CHECK_EQ(ui::ipc_socket_name_for("/nonexistent_nexus_run_dir", 7).toStdString(),
+    CHECK_EQ(ui::ipc_socket_name_for(run_dir.c_str(), 1234, "/tmp").toStdString(), run_dir + "/nexus_launcher_ipc");
+    CHECK_EQ(ui::ipc_socket_name_for(nullptr, 1234, "/tmp").toStdString(), std::string("nexus_launcher_ipc_1234"));
+    CHECK_EQ(ui::ipc_socket_name_for("", 1234, "/tmp").toStdString(), std::string("nexus_launcher_ipc_1234"));
+    CHECK_EQ(ui::ipc_socket_name_for("relative/dir", 7, "/tmp").toStdString(), std::string("nexus_launcher_ipc_7"));
+    CHECK_EQ(ui::ipc_socket_name_for("/nonexistent_nexus_run_dir", 7, "/tmp").toStdString(),
              std::string("nexus_launcher_ipc_7"));
-    assert(name != ui::ipc_socket_name_for(run_dir.c_str(), getuid()));
-    assert(name != ui::ipc_socket_name_for(nullptr, getuid()));
+    assert(name != ui::ipc_socket_name_for(run_dir.c_str(), getuid(), "/tmp"));
+    assert(name != ui::ipc_socket_name_for(nullptr, getuid(), "/tmp"));
+
+    // A 200-char runtime dir or TMPDIR would overflow sun_path: the bare name, or a full path in /tmp.
+    const std::filesystem::path long_base =
+        std::filesystem::temp_directory_path() / ("nexus_test_ipc_" + std::to_string(getpid()));
+    const std::string long_dir = (long_base / std::string(200, 'y')).string();
+    std::filesystem::create_directories(long_dir);
+    CHECK_EQ(ui::ipc_socket_name_for(nullptr, 7, long_dir).toStdString(), std::string("/tmp/nexus_launcher_ipc_7"));
+    CHECK_EQ(ui::ipc_socket_name_for(long_dir.c_str(), 7, "/tmp").toStdString(), std::string("nexus_launcher_ipc_7"));
+
+    // Client and server both read the name from the environment: with that long TMPDIR it is the /tmp path.
+    const char* old_tmp = std::getenv("TMPDIR");
+    const char* old_run = std::getenv("XDG_RUNTIME_DIR");
+    const std::string saved_tmp = old_tmp ? old_tmp : "";
+    const std::string saved_run = old_run ? old_run : "";
+    setenv("TMPDIR", long_dir.c_str(), 1);
+    unsetenv("XDG_RUNTIME_DIR");
+    CHECK_EQ(ui::ipc_socket_name().toStdString(), "/tmp/nexus_launcher_ipc_" + std::to_string(getuid()));
+    if (old_tmp) {
+        setenv("TMPDIR", saved_tmp.c_str(), 1);
+    } else {
+        unsetenv("TMPDIR");
+    }
+    if (old_run) setenv("XDG_RUNTIME_DIR", saved_run.c_str(), 1);
+    std::error_code cleanup_ec;
+    std::filesystem::remove_all(long_base, cleanup_ec);
+
+    // The client only talks to a listener of its own user; a bad fd never passes.
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(ui::peer_is_same_user(pair[0]));
+    close(pair[0]);
+    close(pair[1]);
+    assert(!ui::peer_is_same_user(-1));
 
     providers::ClipboardProvider clip(10);
     clip.add("hello");

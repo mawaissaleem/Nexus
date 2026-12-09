@@ -1,6 +1,7 @@
 #include "nexus/core/gnome_keybinding.hpp"
 #include "nexus/core/executor.hpp"
 #include "nexus/utils/hotkey_backend.hpp"
+#include <algorithm>
 
 namespace nexus::core {
 
@@ -51,6 +52,27 @@ GnomeSetupResult setup_gnome_shortcut(const std::string& hotkey, const std::stri
     if (!written) return {false, "GNOME refused the change; your shortcuts were not fully updated."};
 
     return {true, "GNOME shortcut set: " + hotkey + " runs nexus --toggle."};
+}
+
+std::optional<GnomeSetupResult> update_gnome_binding(const std::string& hotkey, const GsettingsFn& gsettings) {
+    const auto current = gsettings({"get", kListSchema, kListKey});
+    if (!current) return std::nullopt;
+
+    const auto paths = utils::parse_gsettings_list(*current);
+    if (std::find(paths.begin(), paths.end(), kEntryPath) == paths.end()) return std::nullopt;
+
+    const auto accelerator = utils::to_accelerator(hotkey);
+    if (!accelerator) return GnomeSetupResult{false, "'" + hotkey + "' is not a valid shortcut."};
+    if (*accelerator == "<Alt>space") {
+        return GnomeSetupResult{false, "Alt+Space is GNOME's own window-menu shortcut, so the GNOME shortcut keeps "
+                                       "its old key."};
+    }
+
+    const std::string entry = kEntrySchema + ":" + kEntryPath;
+    if (!gsettings({"set", entry, "binding", utils::gvariant_quote(*accelerator)})) {
+        return GnomeSetupResult{false, "GNOME refused the change; press \"Set up GNOME shortcut\" again."};
+    }
+    return GnomeSetupResult{true, "GNOME shortcut updated."};
 }
 
 GsettingsFn system_gsettings() {

@@ -5,6 +5,8 @@
 #include "nexus/ui/query_manager.hpp"
 #include "nexus/ui/run_action.hpp"
 #include "nexus/ui/theme.hpp"
+#include <QPoint>
+#include <QRect>
 #include <QWidget>
 #include <QLineEdit>
 #include <QListWidget>
@@ -17,6 +19,10 @@
 class QScreen;
 
 namespace nexus::ui {
+
+// Top-left of the launcher: centred horizontally in the screen's usable area (panels excluded), a quarter
+// down from its top.
+QPoint launcher_position(const QRect& available, int window_width);
 
 class LauncherWindow : public QWidget {
     Q_OBJECT

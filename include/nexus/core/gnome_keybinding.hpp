@@ -20,6 +20,10 @@ struct GnomeSetupResult {
 GnomeSetupResult setup_gnome_shortcut(const std::string& hotkey, const std::string& binary_path,
                                       const GsettingsFn& gsettings);
 
+// Changes only the binding of the Nexus entry, when Settings picks a new shortcut. nullopt when Nexus has no
+// entry there (nothing to keep in step); the user's other keybindings are never touched.
+std::optional<GnomeSetupResult> update_gnome_binding(const std::string& hotkey, const GsettingsFn& gsettings);
+
 // The real thing: Executor::run_capture on gsettings.
 GsettingsFn system_gsettings();
 

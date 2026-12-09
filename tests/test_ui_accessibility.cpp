@@ -170,6 +170,11 @@ int main(int argc, char** argv) {
     core::AliasManager aliases((dir / "aliases.json").string());
     ui::ThemeController theme(utils::ThemeMode::Dark);
 
+    // Placement follows the usable area: a 40px top panel and a 60px left dock push the window in, not under.
+    const QPoint placed = ui::launcher_position(QRect(60, 40, 1860, 1040), 680);
+    CHECK_EQ(placed.x(), 60 + (1860 - 680) / 2);
+    CHECK_EQ(placed.y(), 40 + 1040 / 4);
+
     // Larger application font -> larger result fonts.
     core::SearchResult sample;
     sample.title = "T";
