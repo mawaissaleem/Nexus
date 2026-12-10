@@ -1,5 +1,6 @@
 #include "nexus/providers/app_provider.hpp"
 #include "nexus/utils/fuzzy.hpp"
+#include <ctime>
 
 namespace nexus::providers {
 
@@ -22,11 +23,21 @@ std::string split_camel_case(const std::string& category) {
     return words;
 }
 
+// Local time of a Unix time in the process TZ.
+std::tm local_time(std::int64_t unix_seconds) {
+    const std::time_t t = static_cast<std::time_t>(unix_seconds);
+    std::tm local{};
+    localtime_r(&t, &local);
+    return local;
+}
+
 }  // namespace
 
 ApplicationProvider::ApplicationProvider(std::shared_ptr<index::AppIndexer> indexer,
-                                         std::shared_ptr<index::Database> db, std::function<bool()> history_enabled)
-    : indexer_(std::move(indexer)), db_(std::move(db)), history_enabled_(std::move(history_enabled)) {}
+                                         std::shared_ptr<index::Database> db, std::function<bool()> history_enabled,
+                                         std::function<std::int64_t()> clock)
+    : indexer_(std::move(indexer)), db_(std::move(db)), history_enabled_(std::move(history_enabled)),
+      clock_(std::move(clock)) {}
 
 utils::Status ApplicationProvider::on_executed(const core::SearchResult& result) {
     if (result.action_kind != core::ActionKind::Launch) return {};  // only real app launches count as usage
@@ -117,12 +128,15 @@ std::vector<core::SearchResult> ApplicationProvider::search(const core::Query& q
         return results;
     }
 
-    const auto usage_counts = db_->get_usage_counts(search_term);
+    const std::tm now_local = local_time(clock_());
+    const auto usage_counts =
+        db_->get_usage_counts(search_term, now_local.tm_hour, static_cast<int>(now_local.tm_gmtoff));
     for (auto& res : results) {
         const auto it = usage_counts.find(res.id);
         if (it != usage_counts.end() && it->second.count > 0) {
             res.usage_count = it->second.count;
             res.last_used = it->second.last_used;
+            res.time_of_day_share = static_cast<double>(it->second.near_hour_count) / it->second.count;
         }
     }
 

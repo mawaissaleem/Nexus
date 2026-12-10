@@ -53,6 +53,22 @@ int main() {
     assert(db.get_usage_counts("one").at("app1").count == 1);
     assert(db.get_usage_counts("zzz").empty());
 
+    // Launches near an hour of day, wrapping midnight; the zone offset is passed in, so no TZ is read here
+    {
+        const std::int64_t day = 1768435200;  // 2026-01-15 00:00 UTC
+        assert(db.record_usage("night", "hr", day + (23 * 3600) + 1800));
+        assert(db.record_usage("night", "hr", day + (23 * 3600) + 1800));
+        assert(db.record_usage("night", "hr", day + (12 * 3600)));
+        assert(db.record_usage("night", "hr", day));  // 00:00 is 1 h from 23:00, within the window of hour 0
+        CHECK_EQ(db.get_usage_counts("hr", 0, 0).at("night").near_hour_count, 3);   // 23:30, 23:30, 00:00
+        CHECK_EQ(db.get_usage_counts("hr", 22, 0).at("night").near_hour_count, 2);  // 23:30 x2 only (hour 23 is +1)
+        CHECK_EQ(db.get_usage_counts("hr", 11, 0).at("night").near_hour_count, 1);  // 12:00
+        CHECK_EQ(db.get_usage_counts("hr", 3, 0).at("night").near_hour_count, 0);
+        CHECK_EQ(db.get_usage_counts("hr").at("night").near_hour_count, 0);  // no hour given
+        CHECK_EQ(db.get_usage_counts("hr", 0).at("night").count, 4);
+        CHECK_EQ(db.get_usage_counts("hr", 14, 7200).at("night").near_hour_count, 1);  // 12:00 UTC is 14:00 at +2 h
+    }
+
     // Query-conditioned: past "co" boosts "co"/"cod"/"c", not "fi"; case/space-insensitive; empty past query ignored
     assert(db.record_usage("appX", "  Co "));
     assert(db.record_usage("appY", ""));

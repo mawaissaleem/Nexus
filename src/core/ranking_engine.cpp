@@ -84,6 +84,9 @@ void RankingEngine::rank(const Query& query, std::vector<SearchResult>& results,
                 const double age_days = std::max<std::int64_t>(0, now - res.last_used) / 86400.0;
                 usage_score += weights_.recency_boost * std::exp2(-age_days / weights_.recency_half_life_days);
             }
+            if (res.usage_count >= weights_.time_of_day_min_launches) {
+                usage_score += weights_.time_of_day_boost * res.time_of_day_share;
+            }
         }
         usage_score = std::min(usage_score, usage_cap);
 

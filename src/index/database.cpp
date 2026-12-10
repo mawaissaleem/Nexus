@@ -7,6 +7,7 @@
 #include <cctype>
 #include <sqlite3.h>
 #include <filesystem>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <unistd.h>
@@ -53,6 +54,31 @@ void subsequence_sql(sqlite3_context* ctx, int, sqlite3_value** argv) {
         if (haystack[i] == needle[matched]) ++matched;
     }
     sqlite3_result_int(ctx, matched == needle_size ? 1 : 0);
+}
+
+// The three local hours hour-1 .. hour+1 as a UTC clock-time test on 'HH:MM' text: `x BETWEEN lo AND hi`, or
+// `x NOT BETWEEN lo AND hi` when the window crosses UTC midnight (then lo..hi is the gap outside the window).
+struct UtcWindow {
+    std::string lo;
+    std::string hi;
+    bool outside{false};
+};
+
+UtcWindow utc_window(int hour, int utc_offset_seconds) {
+    constexpr int day_minutes = 1440;
+    const auto minute_of_day = [&](int local_hour) {
+        const int utc_minutes = (local_hour * 60) - (utc_offset_seconds / 60);
+        return ((utc_minutes % day_minutes) + day_minutes) % day_minutes;
+    };
+    const auto clock_text = [](int minute) {
+        char text[8];
+        std::snprintf(text, sizeof text, "%02d:%02d", minute / 60, minute % 60);
+        return std::string(text);
+    };
+    const int first = minute_of_day(hour - 1);
+    const int last = (minute_of_day(hour + 2) + day_minutes - 1) % day_minutes;  // last minute inside the window
+    if (first <= last) return {clock_text(first), clock_text(last), false};
+    return {clock_text(last + 1), clock_text(first - 1), true};
 }
 
 // Same normalisation as core::Query::normalized() (trim every isspace, then lower-case), so the
@@ -703,26 +729,34 @@ std::vector<FileEntry> Database::find_files(const std::string& pattern) {
     return results;
 }
 
-bool Database::record_usage(const std::string& app_id, const std::string& query_text) {
+bool Database::record_usage(const std::string& app_id, const std::string& query_text, std::int64_t at) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
 
     const std::string norm = normalize_usage_query(query_text);
 
-    const char* sql = "INSERT INTO usage_events (app_id, query, query_norm) VALUES (?, ?, ?);";
+    // datetime(NULL, 'unixepoch') is NULL, so `at` = 0 falls back to the current time.
+    const char* sql = "INSERT INTO usage_events (app_id, query, query_norm, timestamp) "
+                      "VALUES (?, ?, ?, COALESCE(datetime(?, 'unixepoch'), CURRENT_TIMESTAMP));";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
     sqlite3_bind_text(stmt, 1, app_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, query_text.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, norm.c_str(), -1, SQLITE_TRANSIENT);
+    if (at > 0) {
+        sqlite3_bind_int64(stmt, 4, at);
+    } else {
+        sqlite3_bind_null(stmt, 4);
+    }
 
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_finalize(stmt);
     return ok;
 }
 
-std::unordered_map<std::string, Database::UsageStat> Database::get_usage_counts(const std::string& query) {
+std::unordered_map<std::string, Database::UsageStat> Database::get_usage_counts(const std::string& query, int hour,
+                                                                                int utc_offset_seconds) {
     std::lock_guard<std::mutex> lock(mutex_);
     std::unordered_map<std::string, UsageStat> counts;
     if (!db_) return counts;
@@ -731,7 +765,17 @@ std::unordered_map<std::string, Database::UsageStat> Database::get_usage_counts(
     // index (a range scan, an IN list of prefixes). shortcut: `query` must already be lower-case/trimmed
     // (Query::normalized); only its first 64 bytes are checked as prefixes.
     const size_t n = std::min<size_t>(query.size(), 64);
-    std::string sql = "SELECT app_id, COUNT(*), CAST(strftime('%s', MAX(timestamp)) AS INTEGER) FROM usage_events "
+    // "Near the hour" is a fixed 3 h window in UTC clock time, compared as 'HH:MM' text so each row costs one
+    // substr (parsing a date per row cost far more). It wraps midnight when the window start is after its end.
+    // With no hour, the window params are NULL and no event counts as near.
+    const std::string lo_param = "?" + std::to_string(n + 2);
+    const std::string hi_param = "?" + std::to_string(n + 3);
+    const UtcWindow window = utc_window(hour, utc_offset_seconds);
+    const std::string between = window.outside ? " NOT BETWEEN " : " BETWEEN ";
+    std::string sql = "SELECT app_id, COUNT(*), CAST(strftime('%s', MAX(timestamp)) AS INTEGER), "
+                      "SUM(CASE WHEN substr(timestamp, 12, 5)" +
+                      between + lo_param + " AND " + hi_param +
+                      " THEN 1 ELSE 0 END) FROM usage_events "
                       "WHERE (query_norm >= ?1 AND query_norm < ?1 || char(1114111))";
     if (n > 0) {
         sql += " OR query_norm IN (?2";
@@ -745,10 +789,20 @@ std::unordered_map<std::string, Database::UsageStat> Database::get_usage_counts(
     for (size_t i = 1; i <= n; ++i)
         sqlite3_bind_text(stmt, static_cast<int>(i + 1), query.c_str(), static_cast<int>(i), SQLITE_TRANSIENT);
 
+    if (hour >= 0) {
+        sqlite3_bind_text(stmt, static_cast<int>(n + 2), window.lo.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, static_cast<int>(n + 3), window.hi.c_str(), -1, SQLITE_TRANSIENT);
+    } else {
+        sqlite3_bind_null(stmt, static_cast<int>(n + 2));
+        sqlite3_bind_null(stmt, static_cast<int>(n + 3));
+    }
+
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         const unsigned char* id = sqlite3_column_text(stmt, 0);
-        if (id)
-            counts[reinterpret_cast<const char*>(id)] = {sqlite3_column_int(stmt, 1), sqlite3_column_int64(stmt, 2)};
+        if (id) {
+            counts[reinterpret_cast<const char*>(id)] = {sqlite3_column_int(stmt, 1), sqlite3_column_int64(stmt, 2),
+                                                         sqlite3_column_int(stmt, 3)};
+        }
     }
     sqlite3_finalize(stmt);
     return counts;

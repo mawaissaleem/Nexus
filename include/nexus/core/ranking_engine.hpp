@@ -27,6 +27,10 @@ struct RankingWeights {
     // "just used", halving every recency_half_life_days.
     double recency_boost{2.0};
     double recency_half_life_days{7.0};
+    // Added on top of the usage boost, times the share of launches near the current hour of day. Needs at least
+    // time_of_day_min_launches launches: one launch is not a habit. Stays inside the usage cap like the rest.
+    double time_of_day_boost{3.0};
+    int time_of_day_min_launches{3};
 };
 
 class RankingEngine {

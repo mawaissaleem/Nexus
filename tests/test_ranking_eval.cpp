@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -31,6 +32,7 @@ struct App {
     int usage{0};  // launches, recorded with the case's query so per-query history sees them too
     // Extra .desktop lines, copied from real entries and trimmed. Empty means the line is not written.
     std::string generic_name{}, comment{}, keywords{}, categories{};
+    int usage_hour{-1};  // >= 0: the launches happened at this UTC hour on a fixed past day
 };
 
 struct Case {
@@ -40,6 +42,7 @@ struct Case {
     std::vector<std::pair<std::string, std::string>> aliases{};  // added to the defaults (gh, google, docs, downloads)
     std::string expected_top;
     bool known_failure{false};  // ranking gets this wrong today
+    int now_hour{-1};           // >= 0: the provider's clock reads this UTC hour (time-of-day signal)
 };
 
 static index::FileEntry file(std::string path, bool is_dir = false, bool is_root = false) {
@@ -63,6 +66,8 @@ static void write_desktop_file(const fs::path& path, const App& a) {
     if (!a.categories.empty()) out << "Categories=" << a.categories << "\n";
 }
 
+constexpr std::int64_t kFixedDay = 1768435200;  // 2026-01-15 00:00 UTC
+
 static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& aliases, const fs::path& dir) {
     fs::create_directories(dir);
     for (const auto& a : c.apps) write_desktop_file(dir / (a.id + ".desktop"), a);
@@ -72,7 +77,10 @@ static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& al
     auto db = std::make_shared<index::Database>(":memory:");
     assert(db->open());
     for (const auto& a : c.apps)
-        for (int i = 0; i < a.usage; ++i) assert(db->record_usage(a.id, c.query));
+        for (int i = 0; i < a.usage; ++i) {
+            const std::int64_t at = a.usage_hour >= 0 ? kFixedDay + (a.usage_hour * 3600) : 0;
+            assert(db->record_usage(a.id, c.query, at));
+        }
     std::vector<index::FileEntry> files = c.files;
     assert(db->replace_files(files));
 
@@ -80,7 +88,9 @@ static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& al
 
     core::SearchEngine engine;
     engine.register_provider(std::make_shared<providers::AliasProvider>(aliases));
-    engine.register_provider(std::make_shared<providers::ApplicationProvider>(indexer, db));
+    const std::int64_t now = c.now_hour >= 0 ? kFixedDay + (c.now_hour * 3600) : std::time(nullptr);
+    engine.register_provider(
+        std::make_shared<providers::ApplicationProvider>(indexer, db, [] { return true; }, [now] { return now; }));
     engine.register_provider(std::make_shared<providers::FileProvider>(db));
     engine.register_provider(std::make_shared<providers::CalculatorProvider>());
     engine.register_provider(std::make_shared<providers::ShellProvider>());
@@ -93,6 +103,8 @@ static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& al
 }
 
 int main() {
+    setenv("TZ", "UTC", 1);  // the time-of-day signal reads the local hour
+    tzset();
     const fs::path root = fs::temp_directory_path() / ("nexus_ranking_eval_" + std::to_string(getpid()));
     fs::remove_all(root);
 
@@ -139,6 +151,19 @@ int main() {
          .query = "terminal",
          .apps = {{"gnome-terminal", "Terminal"}, {"xfce4-terminal", "Terminal", 40}},
          .expected_top = "xfce4-terminal"},
+        // Same number of launches for both; one app is a morning habit, the other an evening one.
+        {.name = "morning habit wins in the morning",
+         .query = "m",
+         .apps = {{.id = "mail", .name = "Mail Reader", .usage = 4, .usage_hour = 9},
+                  {.id = "music", .name = "Music Player", .usage = 4, .usage_hour = 18}},
+         .expected_top = "mail",
+         .now_hour = 9},
+        {.name = "evening habit wins in the evening",
+         .query = "m",
+         .apps = {{.id = "mail", .name = "Mail Reader", .usage = 4, .usage_hour = 9},
+                  {.id = "music", .name = "Music Player", .usage = 4, .usage_hour = 18}},
+         .expected_top = "music",
+         .now_hour = 18},
         {.name = "exact match not buried by heavy usage",
          .query = "code",
          .apps = {{"exact", "Code"}, {"busy", "Code Review Helper", 500}},

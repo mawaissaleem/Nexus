@@ -29,6 +29,8 @@ struct SearchResult {
     // Ranking signals: launches from a similar query and the newest one (Unix s); 0 = none.
     int usage_count{0};
     std::int64_t last_used{0};
+    // Share (0-1) of those launches within 1 h of the current local hour of day.
+    double time_of_day_share{0.0};
     // The title is the answer to the query (calculator), so it can never match the query text.
     bool direct_answer{false};
     std::vector<size_t> matched_indices;  // Character indices in title that matched

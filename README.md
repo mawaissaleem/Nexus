@@ -46,7 +46,7 @@ Nexus collapses those into a single keystroke. It is built around four ideas:
 |---|---|
 | Application search | Type any part of a name, generic name, keyword or comment |
 | Fuzzy matching | `vsc` → Visual Studio Code. Matched letters are shown in bold; case is ignored for Latin (with accents), Greek, Cyrillic and Armenian letters |
-| Usage-aware ranking | Apps you launch rise for that search and similar ones; recent launches count a little more; an exact name match always stays on top |
+| Usage-aware ranking | Apps you launch rise for that search and similar ones; recent launches count a little more, and so do launches around the current time of day; an exact name match always stays on top |
 | Calculator | `calc 125 * 37`, `calc sqrt(144)`, `calc 2^10`, or type a bare expression |
 | Unit conversion | `120 km in miles`, `72 f to c`, `5 GB to MB`, `-5c to f` (also `to`); length, weight, temperature, data size, time, volume (litres, US gallons) and speed. `MB` is megabytes, `Mb` megabits; enter copies the number |
 | File & folder search | `file thesis.pdf` searches an index of your configured directories, kept current as files change |

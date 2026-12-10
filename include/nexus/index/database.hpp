@@ -51,15 +51,21 @@ public:
     bool apply_file_changes(const std::vector<std::string>& removed_trees, const std::vector<FileEntry>& upserts);
 
     // Usage & ranking learning
-    bool record_usage(const std::string& app_id, const std::string& query_text);
+    // `at` is the launch time in Unix seconds; 0 means now (tests pass a fixed time).
+    bool record_usage(const std::string& app_id, const std::string& query_text, std::int64_t at = 0);
     // Usage per app_id in one query, only from past queries that are a prefix of `query` or start
     // with it (case/space-insensitive): event count and the newest event's time (Unix seconds, UTC).
-    // Apps with no such events are absent.
+    // Apps with no such events are absent. `hour` is a local hour of day (0-23) and `utc_offset_seconds` the local
+    // zone's offset from UTC: near_hour_count is how many events happened within 1 h of that hour, wrapping
+    // midnight (minute precision). -1 leaves it 0. shortcut: one offset for every event, so launches from before a
+    // DST change shift by 1 h.
     struct UsageStat {
         int count{0};
         std::int64_t last_used{0};
+        int near_hour_count{0};
     };
-    std::unordered_map<std::string, UsageStat> get_usage_counts(const std::string& query);
+    std::unordered_map<std::string, UsageStat> get_usage_counts(const std::string& query, int hour = -1,
+                                                                int utc_offset_seconds = 0);
 
     // Query history
     bool record_query(const std::string& query_text, const std::string& selected_id, const std::string& provider_id);

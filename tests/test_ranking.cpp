@@ -385,6 +385,125 @@ int main() {
         }
     }
 
+    // Test 8: time of day. Two apps with the same launch count, one a morning habit and one an evening one.
+    {
+        namespace fs = std::filesystem;
+        const char* old_tz = std::getenv("TZ");
+        const std::string saved_tz = old_tz ? old_tz : "";
+        setenv("TZ", "UTC", 1);
+        tzset();
+
+        const std::int64_t day = 1768435200;  // 2026-01-15 00:00 UTC
+        const fs::path root = fs::temp_directory_path() / ("nexus_ranking_tod_" + std::to_string(getpid()));
+        fs::remove_all(root);
+        const fs::path dir = root / "sys" / "applications";
+        fs::create_directories(dir);
+        std::ofstream(dir / "am_app.desktop") << "[Desktop Entry]\nType=Application\nName=Mail Reader\nExec=am_app\n";
+        std::ofstream(dir / "pm_app.desktop") << "[Desktop Entry]\nType=Application\nName=Music Player\nExec=pm_app\n";
+
+        auto db = std::make_shared<nexus::index::Database>((root / "nexus.db").string());
+        assert(db->open());
+        auto indexer = std::make_shared<nexus::index::AppIndexer>(db, std::vector<fs::path>{dir});
+        assert(indexer->rebuild_index() == 2);
+
+        std::int64_t clock_now = day + (9 * 3600);
+        nexus::providers::ApplicationProvider provider(
+            indexer, db, [] { return true; }, [&clock_now] { return clock_now; });
+        auto top = [&](const char* q) { return ranked_pair(provider, ranker, q)[0].id; };
+
+        for (int i = 0; i < 4; ++i) {
+            assert(db->record_usage("am_app", "m", day + (9 * 3600) + i));
+            assert(db->record_usage("pm_app", "m", day + (18 * 3600) + i));
+        }
+        CHECK_EQ(top("m"), std::string("am_app"));
+        clock_now = day + (18 * 3600);
+        CHECK_EQ(top("m"), std::string("pm_app"));
+        clock_now = day + (9 * 3600);
+
+        // Midnight wrap: launches at 23:30 count at 00:15, so the night owl beats an app launched mid-day.
+        for (int i = 0; i < 4; ++i) {
+            assert(db->record_usage("pm_app", "r", day + (12 * 3600) + i));
+            assert(db->record_usage("am_app", "r", day + (23 * 3600) + 1800 + i));
+        }
+        clock_now = day + 900;                      // 00:15
+        CHECK_EQ(top("r"), std::string("am_app"));  // would be a tie-break by title otherwise ("Mail" < "Music")
+        auto night = ranked_pair(provider, ranker, "r");
+        assert(night[0].time_of_day_share > 0.99 && night[1].time_of_day_share == 0.0);
+
+        // Fewer than 3 launches get no boost: same share (1.0), but only 2 launches near the hour.
+        assert(db->record_usage("pm_app", "a", day + (9 * 3600)));
+        assert(db->record_usage("pm_app", "a", day + (9 * 3600)));
+        assert(db->record_usage("am_app", "a", day + (9 * 3600)));
+        assert(db->record_usage("am_app", "a", day + (9 * 3600)));
+        assert(db->record_usage("am_app", "a", day + (9 * 3600)));
+        clock_now = day + (9 * 3600);
+        {
+            auto few = ranked_pair(provider, ranker, "a");
+            auto share = [&](const std::string& id) {
+                return std::find_if(few.begin(), few.end(), [&](const SearchResult& r) { return r.id == id; })
+                    ->time_of_day_share;
+            };
+            CHECK_EQ(share("pm_app"), 1.0);  // the provider reports the share; the ranker ignores it below 3 launches
+            RankingWeights off;
+            off.time_of_day_boost = 0.0;
+            const RankingEngine plain(off);
+            auto score_of = [&](const RankingEngine& e, const std::string& id) {
+                auto rs = ranked_pair(provider, e, "a");
+                return std::find_if(rs.begin(), rs.end(), [&](const SearchResult& r) { return r.id == id; })->score;
+            };
+            CHECK_EQ(score_of(ranker, "pm_app"), score_of(plain, "pm_app"));  // 2 launches: no boost
+            assert(score_of(ranker, "am_app") > score_of(plain, "am_app"));   // 3 launches: boost
+        }
+
+        // Exact title still beats a habitual non-exact hit, even with every boost at its maximum.
+        {
+            RankingWeights huge;
+            huge.time_of_day_boost = 1e12;
+            const RankingEngine wild(huge);
+            SearchResult habit;
+            habit.id = "habit";
+            habit.title = "terminal extra";
+            habit.score = 2500.0;
+            habit.usage_count = 1000;
+            habit.last_used = 1000;
+            habit.time_of_day_share = 1.0;
+            SearchResult exact;
+            exact.id = "exact";
+            exact.title = "terminal";
+            exact.score = 0.0;
+            std::vector<SearchResult> v = {habit, exact};
+            wild.rank(Query("terminal"), v, 1000);
+            CHECK_EQ(v[0].id, std::string("exact"));
+        }
+
+        // History off records nothing, so no launch history exists and there is no boost.
+        {
+            auto off_db = std::make_shared<nexus::index::Database>((root / "off.db").string());
+            assert(off_db->open());
+            auto off_indexer = std::make_shared<nexus::index::AppIndexer>(off_db, std::vector<fs::path>{dir});
+            assert(off_indexer->rebuild_index() == 2);
+            nexus::providers::ApplicationProvider off_provider(
+                off_indexer, off_db, [] { return false; }, [&clock_now] { return clock_now; });
+            auto found = ranked_pair(off_provider, ranker, "m");
+            SearchResult launched = found[0];
+            for (int i = 0; i < 5; ++i) assert(off_provider.on_executed(launched));
+            for (const auto& r : ranked_pair(off_provider, ranker, "m")) {
+                CHECK_EQ(r.usage_count, 0);
+                CHECK_EQ(r.time_of_day_share, 0.0);
+            }
+            off_db->close();
+        }
+
+        db->close();
+        fs::remove_all(root);
+        if (old_tz) {
+            setenv("TZ", saved_tz.c_str(), 1);
+        } else {
+            unsetenv("TZ");
+        }
+        tzset();
+    }
+
     std::cout << "All RankingEngine tests passed successfully!\n";
     return 0;
 }
