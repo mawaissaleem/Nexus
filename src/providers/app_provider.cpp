@@ -3,6 +3,27 @@
 
 namespace nexus::providers {
 
+namespace {
+
+// "TerminalEmulator" -> "Terminal Emulator", so a multi-word query can match a Categories entry.
+// Splits only where a lowercase letter meets a capital, so acronyms like "GTK" stay one word.
+std::string split_camel_case(const std::string& category) {
+    std::string words;
+    char prev = '\0';
+    for (const char c : category) {
+        const bool upper = c >= 'A' && c <= 'Z';
+        const bool prev_lower = prev >= 'a' && prev <= 'z';
+        if (upper && prev_lower) {
+            words += ' ';
+        }
+        words += c;
+        prev = c;
+    }
+    return words;
+}
+
+}  // namespace
+
 ApplicationProvider::ApplicationProvider(std::shared_ptr<index::AppIndexer> indexer,
                                          std::shared_ptr<index::Database> db, std::function<bool()> history_enabled)
     : indexer_(std::move(indexer)), db_(std::move(db)), history_enabled_(std::move(history_enabled)) {}
@@ -53,6 +74,14 @@ std::vector<core::SearchResult> ApplicationProvider::search(const core::Query& q
             auto kw_match = utils::FuzzyMatcher::match(search_term, kw);
             if (kw_match.matched && (kw_match.score * 0.75) > best_score) {
                 best_score = kw_match.score * 0.75;
+            }
+        }
+
+        // Also check Categories: often the only field that says "WebBrowser" or "FileManager"
+        for (const auto& category : app.categories) {
+            auto cat_match = utils::FuzzyMatcher::match(search_term, split_camel_case(category));
+            if (cat_match.matched && (cat_match.score * 0.7) > best_score) {
+                best_score = cat_match.score * 0.7;
             }
         }
 

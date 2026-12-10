@@ -29,6 +29,8 @@ using namespace nexus;
 struct App {
     std::string id, name;
     int usage{0};  // launches, recorded with the case's query so per-query history sees them too
+    // Extra .desktop lines, copied from real entries and trimmed. Empty means the line is not written.
+    std::string generic_name{}, comment{}, keywords{}, categories{};
 };
 
 struct Case {
@@ -52,11 +54,18 @@ static std::vector<index::FileEntry> many_dirs_and_one_strong_file() {
     return files;
 }
 
+static void write_desktop_file(const fs::path& path, const App& a) {
+    std::ofstream out(path);
+    out << "[Desktop Entry]\nType=Application\nName=" << a.name << "\nExec=" << a.id << "\n";
+    if (!a.generic_name.empty()) out << "GenericName=" << a.generic_name << "\n";
+    if (!a.comment.empty()) out << "Comment=" << a.comment << "\n";
+    if (!a.keywords.empty()) out << "Keywords=" << a.keywords << "\n";
+    if (!a.categories.empty()) out << "Categories=" << a.categories << "\n";
+}
+
 static std::vector<core::SearchResult> run(const Case& c, core::AliasManager& aliases, const fs::path& dir) {
     fs::create_directories(dir);
-    for (const auto& a : c.apps)
-        std::ofstream(dir / (a.id + ".desktop"))
-            << "[Desktop Entry]\nType=Application\nName=" << a.name << "\nExec=" << a.id << "\n";
+    for (const auto& a : c.apps) write_desktop_file(dir / (a.id + ".desktop"), a);
     auto indexer = std::make_shared<index::AppIndexer>(nullptr, std::vector<fs::path>{dir});
     indexer->rebuild_index();
 
@@ -172,6 +181,157 @@ int main() {
         {.name = "shell mode: command beats same-named default alias", .query = ">gh", .expected_top = "shell:gh"},
         // Typing "> dd if=..." passes through ">dd"; it used to fuzzy-match the default "downloads" alias.
         {.name = "shell mode: command wins unprefixed-alias lookalike", .query = ">dd", .expected_top = "shell:dd"},
+        // Concept queries: the user types what an app does, not its name. Entries are copied from real desktop
+        // files and trimmed to the lines that matter. Kate, Chromium, GIMP and Flameshot are their upstream
+        // values; the rest come from Ubuntu 22.04 packages. Each case has a decoy that shares letters only.
+        {.name = "concept: browser finds Firefox via GenericName",
+         .query = "browser",
+         .apps = {{.id = "firefox",
+                   .name = "Firefox Web Browser",
+                   .generic_name = "Web Browser",
+                   .comment = "Browse the World Wide Web",
+                   .keywords = "Internet;WWW;Browser;Web;Explorer",
+                   .categories = "GNOME;GTK;Network;WebBrowser;"},
+                  {.id = "brother-scan", .name = "Brother Scanner Server", .comment = "Scan documents"}},
+         .expected_top = "firefox"},
+        {.name = "concept: web browser finds Chromium",
+         .query = "web browser",
+         .apps = {{.id = "chromium",
+                   .name = "Chromium",
+                   .generic_name = "Web Browser",
+                   .comment = "Access the Internet",
+                   .categories = "Network;WebBrowser;"},
+                  {.id = "webbrowse", .name = "Webcam Brother Server", .comment = "Camera tools"}},
+         .expected_top = "chromium"},
+        {.name = "concept: pdf finds Document Viewer via Keywords",
+         .query = "pdf",
+         .apps = {{.id = "evince",
+                   .name = "Document Viewer",
+                   .comment = "View multi-page documents",
+                   .keywords = "pdf;ps;postscript;dvi;xps;djvu;tiff;document;presentation;viewer;evince;",
+                   .categories = "GNOME;GTK;Office;Viewer;Graphics;2DGraphics;VectorGraphics;"},
+                  {.id = "podcast", .name = "Podcast Diff Finder", .comment = "Compare episodes"}},
+         .expected_top = "evince"},
+        {.name = "concept: terminal emulator finds Konsole via Categories",
+         .query = "terminal emulator",
+         .apps = {{.id = "konsole",
+                   .name = "Konsole",
+                   .generic_name = "Terminal",
+                   .comment = "Command line access",
+                   .keywords =
+                       "terminal;console;script;run;execute;command;command-line;commandline;cli;bash;sh;shell;zsh",
+                   .categories = "Qt;KDE;System;TerminalEmulator;"},
+                  {.id = "emu", .name = "Emulation Station Terminal Tutor", .comment = "Retro games"}},
+         .expected_top = "konsole"},
+        {.name = "concept: terminal emulator finds GNOME Terminal via Categories",
+         .query = "terminal emulator",
+         .apps = {{.id = "gnome-terminal",
+                   .name = "Terminal",
+                   .comment = "Use the command line",
+                   .keywords = "shell;prompt;command;commandline;cmd;",
+                   .categories = "GNOME;GTK;System;TerminalEmulator;"},
+                  {.id = "emu", .name = "Emulation Station Terminal Tutor", .comment = "Retro games"}},
+         .expected_top = "gnome-terminal"},
+        {.name = "concept: console finds Konsole via Keywords",
+         .query = "console",
+         .apps = {{.id = "konsole",
+                   .name = "Konsole",
+                   .generic_name = "Terminal",
+                   .comment = "Command line access",
+                   .keywords =
+                       "terminal;console;script;run;execute;command;command-line;commandline;cli;bash;sh;shell;zsh",
+                   .categories = "Qt;KDE;System;TerminalEmulator;"},
+                  {.id = "cons", .name = "Consul Notes Login Editor", .comment = "Notes"}},
+         .expected_top = "konsole"},
+        {.name = "concept: editor finds Kate via GenericName",
+         .query = "editor",
+         .apps = {{.id = "kate",
+                   .name = "Kate",
+                   .generic_name = "Advanced Text Editor",
+                   .comment = "KDE Advanced Text Editor",
+                   .keywords = "Text;Editor;Plaintext;Write;kate",
+                   .categories = "Qt;KDE;Utility;TextEditor;"},
+                  {.id = "credit", .name = "Credit Monitor", .comment = "Watch your score"}},
+         .expected_top = "kate"},
+        {.name = "concept: text editor finds gedit via Name",
+         .query = "text editor",
+         .apps = {{.id = "gedit",
+                   .name = "Text Editor",
+                   .comment = "Edit text files",
+                   .keywords = "Text;Editor;Plaintext;Write;gedit;",
+                   .categories = "GNOME;GTK;Utility;TextEditor;"},
+                  {.id = "textedit", .name = "Tex Edit Torrents", .comment = "Download things"}},
+         .expected_top = "gedit"},
+        {.name = "concept: manager finds Files via Keywords",
+         .query = "manager",
+         .apps = {{.id = "nautilus",
+                   .name = "Files",
+                   .comment = "Access and organize files",
+                   .keywords = "folder;manager;explore;disk;filesystem;nautilus;",
+                   .categories = "GNOME;GTK;Utility;Core;FileManager;"},
+                  {.id = "fileman", .name = "Man Angel Roster", .comment = "Edit photos"}},
+         .expected_top = "nautilus"},
+        // "file " is the file-search mode prefix, so the app provider stays silent for this query by design.
+        {.name = "concept: file manager finds Files via Categories",
+         .query = "file manager",
+         .apps = {{.id = "nautilus",
+                   .name = "Files",
+                   .comment = "Access and organize files",
+                   .keywords = "folder;manager;explore;disk;filesystem;nautilus;",
+                   .categories = "GNOME;GTK;Utility;Core;FileManager;"},
+                  {.id = "fileman", .name = "Man Angel Roster", .comment = "Edit photos"}},
+         .expected_top = "nautilus",
+         .known_failure = true},
+        {.name = "concept: music player finds Rhythmbox via GenericName",
+         .query = "music player",
+         .apps = {{.id = "rhythmbox",
+                   .name = "Rhythmbox",
+                   .generic_name = "Music Player",
+                   .comment = "Play and organize your music collection",
+                   .keywords = "Audio;Song;MP3;CD;Podcast;MTP;iPod;Playlist;Last.fm;UPnP;DLNA;Radio;",
+                   .categories = "GNOME;GTK;AudioVideo;Audio;Player;"},
+                  {.id = "musicplan", .name = "Musical Planner Yearly", .comment = "Plan your year"}},
+         .expected_top = "rhythmbox"},
+        {.name = "concept: video finds VLC via Keywords",
+         .query = "video",
+         .apps = {{.id = "vlc",
+                   .name = "VLC media player",
+                   .generic_name = "Media player",
+                   .comment = "Read, capture, broadcast your multimedia streams",
+                   .keywords = "Player;Capture;DVD;Audio;Video;Server;Broadcast;",
+                   .categories = "AudioVideo;Player;Recorder;"},
+                  {.id = "vidoe", .name = "Vi Diary Of Elves", .comment = "Journal"}},
+         .expected_top = "vlc"},
+        {.name = "concept: media player finds VLC via GenericName",
+         .query = "media player",
+         .apps = {{.id = "vlc",
+                   .name = "VLC media player",
+                   .generic_name = "Media player",
+                   .comment = "Read, capture, broadcast your multimedia streams",
+                   .keywords = "Player;Capture;DVD;Audio;Video;Server;Broadcast;",
+                   .categories = "AudioVideo;Player;Recorder;"},
+                  {.id = "mediaplan", .name = "Meal Dinner Planner", .comment = "Recipes"}},
+         .expected_top = "vlc"},
+        {.name = "concept: screenshot finds Flameshot via Keywords",
+         .query = "screenshot",
+         .apps = {{.id = "flameshot",
+                   .name = "Flameshot",
+                   .generic_name = "Screenshot tool",
+                   .comment = "Powerful yet simple-to-use screenshot software",
+                   .keywords = "flameshot;screenshot;capture;shoot;screencast;",
+                   .categories = "Graphics;Utility;Qt;"},
+                  {.id = "screenhot", .name = "Screen Hotspot Manager", .comment = "Wi-Fi hotspots"}},
+         .expected_top = "flameshot"},
+        {.name = "concept: image editor finds GIMP via GenericName",
+         .query = "image editor",
+         .apps = {{.id = "gimp",
+                   .name = "GNU Image Manipulation Program",
+                   .generic_name = "Image Editor",
+                   .comment = "Create images and edit photographs",
+                   .keywords = "GIMP;graphics;design;illustration;painting;",
+                   .categories = "Graphics;2DGraphics;RasterGraphics;GTK;"},
+                  {.id = "imagedial", .name = "Image Dialer Toolkit", .comment = "Phone tools"}},
+         .expected_top = "gimp"},
     };
 
     int failures = 0, known = 0;

@@ -70,6 +70,9 @@ int main() {
     write_desktop(dir, "bygeneric", "Alpha", "GenericName=frobnicate\n");
     write_desktop(dir, "bykeyword", "Beta", "Keywords=frobnicate;\n");
     write_desktop(dir, "bycomment", "Gamma", "Comment=frobnicate\n");
+    write_desktop(dir, "bycategory", "Zeta", "Categories=Utility;Frobnicate;\n");
+    write_desktop(dir, "bycamel", "Eta", "Categories=FrobnicateWidget;\n");
+    write_desktop(dir, "byacronym", "Theta", "Categories=GTK;\n");
     write_desktop(dir, "nomatch", "Delta");
     write_desktop(dir, "interm", "frobnicate", "Terminal=true\n");
 
@@ -85,14 +88,21 @@ int main() {
 
     auto results = provider.search(core::Query("frobnicate"), cancel);
     assert(find(results, "byname") && find(results, "bygeneric") && find(results, "bykeyword") &&
-           find(results, "bycomment"));
+           find(results, "bycomment") && find(results, "bycategory"));
     assert(!find(results, "nomatch"));
     const double name = find(results, "byname")->score;
     const double generic = find(results, "bygeneric")->score;
     const double keyword = find(results, "bykeyword")->score;
     const double comment = find(results, "bycomment")->score;
-    // name > generic name (x0.8) > keyword (x0.75) > comment (x0.5)
-    assert(name > generic && generic > keyword && keyword > comment && comment > 0.0);
+    const double category = find(results, "bycategory")->score;
+    // name > generic name (x0.8) > keyword (x0.75) > category (x0.7) > comment (x0.5)
+    assert(name > generic && generic > keyword && keyword > category && category > comment && comment > 0.0);
+    // A CamelCase category is searched as separate words
+    const auto camel_results = provider.search(core::Query("frobnicate widget"), cancel);
+    assert(find(camel_results, "bycamel"));
+    // An all-caps category stays one word: "GTK" is never split into "G T K"
+    assert(!find(provider.search(core::Query("g t k"), cancel), "byacronym"));
+    assert(find(provider.search(core::Query("gtk"), cancel), "byacronym"));
     assert(find(results, "bygeneric")->subtitle == "frobnicate");
     // Terminal flag travels on the result to the dispatcher
     assert(find(results, "interm") && find(results, "interm")->terminal);
