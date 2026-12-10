@@ -1,4 +1,6 @@
 #include "nexus/ui/result_widget.hpp"
+#include "nexus/ui/match_markup.hpp"
+#include "nexus/utils/utf8.hpp"
 #include <QIcon>
 #include <QPixmap>
 #include <QFileInfo>
@@ -69,9 +71,23 @@ void ResultWidget::setup_ui() {
     text_layout->setContentsMargins(0, 0, 0, 0);
     text_layout->setSpacing(2);
 
-    title_label_ = new QLabel(QString::fromStdString(result_.title), this);
+    // Titles, subtitles and badges come from files, clipboard and plugins, so none may be read as HTML.
+    // Only the matched-character markup is rich text, and it is built from an escaped title.
+    // Decoded the matcher's way, so match indices still line up when the title has invalid UTF-8.
+    const QString title = QString::fromStdU32String(utils::utf8_code_points(result_.title));
+    title_label_ = new QLabel(this);
+    title_label_->setTextInteractionFlags(Qt::NoTextInteraction);
+    if (result_.matched_indices.empty()) {
+        title_label_->setTextFormat(Qt::PlainText);
+        title_label_->setText(title);
+    } else {
+        title_label_->setTextFormat(Qt::RichText);
+        title_label_->setText(match_markup(title, result_.matched_indices));
+    }
 
-    subtitle_label_ = new QLabel(QString::fromStdString(result_.subtitle), this);
+    subtitle_label_ = new QLabel(this);
+    subtitle_label_->setTextFormat(Qt::PlainText);
+    subtitle_label_->setText(QString::fromStdString(result_.subtitle));
 
     text_layout->addWidget(title_label_);
     if (!result_.subtitle.empty()) {
@@ -81,12 +97,14 @@ void ResultWidget::setup_ui() {
     layout->addLayout(text_layout, 1);
 
     // 3. Provider badge
-    badge_label_ = new QLabel(QString::fromStdString(result_.provider_id), this);
+    badge_label_ = new QLabel(this);
+    badge_label_->setTextFormat(Qt::PlainText);
+    badge_label_->setText(QString::fromStdString(result_.provider_id));
     badge_label_->setAlignment(Qt::AlignCenter);
     layout->addWidget(badge_label_);
 
     // Screen readers read the row as title, then subtitle and provider.
-    setAccessibleName(QString::fromStdString(result_.title));
+    setAccessibleName(title);
     QString description = QString::fromStdString(result_.subtitle);
     if (!description.isEmpty()) description += ", ";
     setAccessibleDescription(description + QString::fromStdString(result_.provider_id));
@@ -113,7 +131,8 @@ void ResultWidget::set_selected(bool selected) {
                       ";"
                       "  border-radius: 8px;"
                       "}");
-        title_label_->setStyleSheet("color: " + p.text_strong + "; font-weight: 700; font-size: " + font_size(14) +
+        // Same weight as unselected: bold is how matched characters stand out.
+        title_label_->setStyleSheet("color: " + p.text_strong + "; font-weight: 500; font-size: " + font_size(14) +
                                     ";");
         subtitle_label_->setStyleSheet("color: " + p.subtitle_selected + "; font-size: " + font_size(12) + ";");
         badge_label_->setStyleSheet("background-color: " + p.accent +

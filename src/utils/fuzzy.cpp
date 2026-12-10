@@ -1,4 +1,5 @@
 #include "nexus/utils/fuzzy.hpp"
+#include "nexus/utils/utf8.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,49 +11,6 @@
 namespace nexus::utils {
 
 namespace {
-
-constexpr char32_t kInvalid = 0xFFFFFFFF;
-
-struct Decoded {
-    char32_t cp;
-    size_t len;
-};
-
-// Strict UTF-8 decode of one character. Anything malformed (stray, truncated, overlong, surrogate, too big) is
-// one kInvalid byte, so a partial sequence never reaches the comparisons.
-Decoded decode(std::string_view s, size_t i) {
-    const auto lead = static_cast<unsigned char>(s[i]);
-    if (lead < 0x80) return {lead, 1};
-
-    size_t len = 0;
-    char32_t cp = 0;
-    char32_t min_cp = 0;
-    if (lead >= 0xC2 && lead <= 0xDF) {
-        len = 2;
-        cp = lead & 0x1Fu;
-        min_cp = 0x80;
-    } else if (lead >= 0xE0 && lead <= 0xEF) {
-        len = 3;
-        cp = lead & 0x0Fu;
-        min_cp = 0x800;
-    } else if (lead >= 0xF0 && lead <= 0xF4) {
-        len = 4;
-        cp = lead & 0x07u;
-        min_cp = 0x10000;
-    } else {
-        return {kInvalid, 1};
-    }
-    if (i + len > s.size()) return {kInvalid, 1};
-
-    for (size_t k = 1; k < len; ++k) {
-        const auto cont = static_cast<unsigned char>(s[i + k]);
-        if ((cont & 0xC0) != 0x80) return {kInvalid, 1};
-        cp = (cp << 6) | (cont & 0x3Fu);
-    }
-    const bool surrogate = cp >= 0xD800 && cp <= 0xDFFF;
-    if (cp < min_cp || cp > 0x10FFFF || surrogate) return {kInvalid, 1};
-    return {cp, len};
-}
 
 // One lowercase rule per run: code points first..last, every `stride`-th one, map to c + delta.
 struct FoldRange {
@@ -174,13 +132,13 @@ constexpr auto kFoldTable = make_fold_table();
 // Single place that decides how a character is case-folded.
 char32_t fold(char32_t c) { return c < kFoldTable.size() ? kFoldTable[c] : c; }
 
-bool fold_equal(char32_t a, char32_t b) { return a != kInvalid && fold(a) == fold(b); }
+bool fold_equal(char32_t a, char32_t b) { return a != kInvalidUtf8 && fold(a) == fold(b); }
 
 // Letters and digits. Non-ASCII counts from U+00C0 on, except × ÷, U+2000-U+2BFF (punctuation, arrows, maths,
 // box drawing and other symbols) and the ideographic space.
 bool is_word(char32_t c) {
     if (c < 0x80) return std::isalnum(static_cast<int>(c)) != 0;
-    if (c == kInvalid || c < 0xC0) return false;
+    if (c == kInvalidUtf8 || c < 0xC0) return false;
     if (c >= 0x2000 && c <= 0x2BFF) return false;
 
     constexpr char32_t kSeparators[] = {0xD7, 0xF7, 0x3000};
@@ -200,8 +158,8 @@ size_t match_at(std::string_view target, size_t pos, std::string_view sub) {
     size_t sub_pos = 0;
     while (sub_pos < sub.size()) {
         if (pos >= target.size()) return std::string_view::npos;
-        const Decoded t = decode(target, pos);
-        const Decoded p = decode(sub, sub_pos);
+        const Utf8Char t = decode_utf8(target, pos);
+        const Utf8Char p = decode_utf8(sub, sub_pos);
         if (!fold_equal(t.cp, p.cp)) return std::string_view::npos;
         pos += t.len;
         sub_pos += p.len;
@@ -213,7 +171,7 @@ size_t match_at(std::string_view target, size_t pos, std::string_view sub) {
 void decode_all(std::string_view s, std::u32string& out) {
     out.clear();
     for (size_t i = 0; i < s.size();) {
-        const Decoded d = decode(s, i);
+        const Utf8Char d = decode_utf8(s, i);
         out.push_back(d.cp);
         i += d.len;
     }
@@ -253,8 +211,8 @@ std::string FuzzyMatcher::to_lower(std::string_view s) {
     std::string result;
     result.reserve(s.size());
     for (size_t i = 0; i < s.size();) {
-        const Decoded d = decode(s, i);
-        const char32_t folded = d.cp == kInvalid ? kInvalid : fold(d.cp);
+        const Utf8Char d = decode_utf8(s, i);
+        const char32_t folded = d.cp == kInvalidUtf8 ? kInvalidUtf8 : fold(d.cp);
         if (folded == d.cp) {
             // Unchanged characters and invalid bytes keep their original bytes.
             result.append(s.substr(i, d.len));
@@ -280,7 +238,7 @@ bool FuzzyMatcher::icontains(std::string_view target, std::string_view sub) {
     if (sub.empty()) return true;
     if (sub.size() > target.size()) return false;
 
-    for (size_t pos = 0; pos < target.size(); pos += decode(target, pos).len) {
+    for (size_t pos = 0; pos < target.size(); pos += decode_utf8(target, pos).len) {
         if (match_at(target, pos, sub) != std::string_view::npos) return true;
     }
     return false;

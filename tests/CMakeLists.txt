@@ -2,6 +2,7 @@
 
 set(TEST_TARGETS
     test_fuzzy
+    test_utf8
     test_desktop_entry
     test_ranking
     test_ranking_eval
@@ -39,6 +40,7 @@ set(TEST_TARGETS
     test_settings_dialog
     test_launcher_copy
     test_ui_accessibility
+    test_match_markup
     test_clipboard_provider
     test_ipc
     test_hotkey_backend
@@ -51,6 +53,7 @@ set(TEST_TARGETS
 # Each test links the smallest layer it needs (see CMakeLists.txt), so layering is enforced at link time.
 set(TEST_LIBS_DEFAULT nexus_providers)
 set(TEST_LIBS_test_fuzzy nexus_utils)
+set(TEST_LIBS_test_utf8 nexus_utils)
 set(TEST_LIBS_test_json nexus_utils)
 set(TEST_LIBS_test_xdg nexus_utils)
 set(TEST_LIBS_test_theme nexus_utils)
@@ -129,6 +132,7 @@ set_tests_properties(test_settings_dialog PROPERTIES ENVIRONMENT QT_QPA_PLATFORM
 # Launcher window + result rows + settings dialog, all offscreen. TIMEOUT so a stuck modal fails fast.
 target_sources(test_ui_accessibility PRIVATE
     ${CMAKE_SOURCE_DIR}/src/ui/launcher_window.cpp ${CMAKE_SOURCE_DIR}/src/ui/result_widget.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/match_markup.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/settings_dialog.cpp ${CMAKE_SOURCE_DIR}/src/ui/theme.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/query_manager.cpp ${CMAKE_SOURCE_DIR}/src/ui/run_action.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/copy_result.cpp
@@ -187,3 +191,7 @@ foreach(test_name ${ALL_TESTS})
         set_tests_properties(${test_name} PROPERTIES TIMEOUT ${timeout})
     endif()
 endforeach()
+
+# Pure markup helper; needs only QtCore.
+target_sources(test_match_markup PRIVATE ${CMAKE_SOURCE_DIR}/src/ui/match_markup.cpp)
+target_link_libraries(test_match_markup PRIVATE Qt${QT_VERSION_MAJOR}::Core)

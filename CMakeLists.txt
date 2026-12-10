@@ -110,6 +110,7 @@ set(NEXUS_UI_HEADERS
     include/nexus/ui/global_shortcut.hpp
     include/nexus/ui/portal_shortcut.hpp
     include/nexus/ui/result_widget.hpp
+    include/nexus/ui/match_markup.hpp
     include/nexus/ui/launcher_window.hpp
     include/nexus/ui/settings_dialog.hpp
     include/nexus/ui/query_manager.hpp
@@ -124,6 +125,7 @@ set(NEXUS_UI_SOURCES
     src/ui/global_shortcut.cpp
     src/ui/portal_shortcut.cpp
     src/ui/result_widget.cpp
+    src/ui/match_markup.cpp
     src/ui/launcher_window.cpp
     src/ui/settings_dialog.cpp
     src/ui/query_manager.cpp

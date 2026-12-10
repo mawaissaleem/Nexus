@@ -7,6 +7,7 @@
 #include "nexus/ui/result_widget.hpp"
 #include "nexus/ui/settings_dialog.hpp"
 #include "nexus/ui/theme.hpp"
+#include "nexus/utils/fuzzy.hpp"
 #include "check.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
@@ -16,6 +17,7 @@
 #include <QLayout>
 #include <QLabel>
 #include <QTabWidget>
+#include <QTextDocument>
 #include <unistd.h>
 #include <cassert>
 #include <filesystem>
@@ -50,6 +52,14 @@ double title_point_size(const core::SearchResult& result, const ui::Palette& pal
     auto* title = widget.findChildren<QLabel*>().at(1);  // icon, then title
     title->ensurePolished();
     return title->font().pointSizeF();
+}
+
+// What a label actually shows, after any rich text is rendered.
+std::string shown_text(const QLabel& label) {
+    if (label.textFormat() == Qt::PlainText) return label.text().toStdString();
+    QTextDocument doc;
+    doc.setHtml(label.text());
+    return doc.toPlainText().toStdString();
 }
 
 QWidget* find_by_name(QWidget& root, const QString& name) {
@@ -218,6 +228,52 @@ int main(int argc, char** argv) {
     CHECK_EQ(row_widget->accessibleName().toStdString(), "Second app");
     list->setCurrentRow(1);
     CHECK_EQ(list->currentRow(), 1);
+
+    // Titles that look like HTML show literally, with or without matched characters.
+    for (const std::vector<size_t>& indices : {std::vector<size_t>{}, std::vector<size_t>{0, 1}}) {
+        core::SearchResult html;
+        html.title = "<b>x</b>";
+        html.subtitle = "<img src=/tmp/x.png>";
+        html.provider_id = "fake";
+        html.matched_indices = indices;
+        ui::ResultWidget row(html, theme.palette());
+        const auto labels = row.findChildren<QLabel*>();  // icon, title, subtitle, badge
+        assert(labels.size() == 4);
+        CHECK_EQ(row.accessibleName().toStdString(), "<b>x</b>");
+        const bool plain_title = indices.empty();
+        CHECK_EQ(labels[1]->textFormat() == Qt::PlainText, plain_title);
+        CHECK_EQ(shown_text(*labels[1]), "<b>x</b>");
+        CHECK_EQ(labels[2]->textFormat() == Qt::PlainText, true);
+        CHECK_EQ(labels[3]->textFormat() == Qt::PlainText, true);
+    }
+
+    // Matches stay visible on the selected row: its title is not bold as a whole.
+    {
+        core::SearchResult match;
+        match.title = "firefox";
+        match.provider_id = "fake";
+        match.matched_indices = {0, 1};
+        ui::ResultWidget row(match, theme.palette());
+        auto* title = row.findChildren<QLabel*>().at(1);
+        title->ensurePolished();
+        const int unselected_weight = title->font().weight();
+        row.set_selected(true);
+        title->ensurePolished();
+        CHECK_EQ(title->font().weight(), unselected_weight);
+        assert(!title->styleSheet().contains("font-weight: 700"));
+    }
+
+    // Invalid UTF-8 counts one character per bad byte, as the matcher counts it, so the highlight does not shift.
+    for (const char* bad : {"\xC3", "\xE2\x82", "\xED\xA0\x80", "\xF0\x9F\x98"}) {
+        core::SearchResult broken;
+        broken.title = std::string(bad) + "abc";
+        broken.provider_id = "fake";
+        broken.matched_indices = utils::FuzzyMatcher::match("abc", broken.title).matched_indices;
+        ui::ResultWidget row(broken, theme.palette());
+        const QString text = row.findChildren<QLabel*>().at(1)->text();
+        assert(text.endsWith("<b>abc</b></span>"));
+        CHECK_EQ(text.count("<b>"), 1);
+    }
 
     // Settings: every control without its own visible label has a name.
     ui::SettingsDialog dialog(config, aliases, theme, ui::SettingsHooks{});
