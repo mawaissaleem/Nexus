@@ -9,6 +9,84 @@
 
 namespace nexus::index {
 
+namespace {
+
+namespace fs = std::filesystem;
+
+// Real app trees are 2-3 levels deep with a handful of folders; the caps stop a symlink into a huge tree
+// (vendor -> /usr/share) from slowing the scan, indexing junk and eating the shared inotify watch budget.
+constexpr size_t max_scan_depth = 8;
+constexpr size_t max_scan_dirs = 256;
+
+// Real paths of the applications dirs, worked out once per scan.
+std::vector<std::string> canonical_roots(const std::vector<fs::path>& dirs) {
+    std::vector<std::string> roots;
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        const auto real = fs::canonical(dir, ec);
+        if (!ec) roots.push_back(real.string());
+    }
+    return roots;
+}
+
+// True when `dir` is an applications dir or a folder above one (applications/loop -> ..).
+bool holds_a_root(const std::string& dir, const std::vector<std::string>& roots) {
+    const std::string prefix = dir.ends_with('/') ? dir : dir + "/";
+    return std::any_of(roots.begin(), roots.end(),
+                       [&](const std::string& root) { return root == dir || root.starts_with(prefix); });
+}
+
+// Walks `root` following directory symlinks and calls visit(entry) for each file and each folder it enters;
+// visit returns false to stop the walk. A folder is not entered when it is its own ancestor (loop), leads back
+// into an applications dir, or a cap is hit. Never throws.
+template <typename Visit>
+std::error_code walk_tree(const fs::path& root, const std::vector<std::string>& roots, Visit visit) {
+    std::error_code ec;
+    fs::recursive_directory_iterator it(
+        root, fs::directory_options::skip_permission_denied | fs::directory_options::follow_directory_symlink, ec),
+        end;
+    if (ec) return ec;
+
+    // chain[d] = real path of the directory that holds entries at depth d; chain[0] is the root.
+    std::vector<std::string> chain{fs::canonical(root, ec).string()};
+    ec.clear();
+    size_t entered = 0;
+    bool capped = false;
+    for (; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
+        chain.resize(static_cast<size_t>(it.depth()) + 1);
+        std::error_code dir_ec;
+        if (!entry.is_directory(dir_ec)) {
+            if (!visit(entry)) break;
+            continue;
+        }
+
+        const std::string real = fs::canonical(entry.path(), dir_ec).string();
+        const bool on_chain = std::find(chain.begin(), chain.end(), real) != chain.end();
+        const bool leads_back = !dir_ec && (on_chain || holds_a_root(real, roots));
+        if (leads_back) NEXUS_LOG_DEBUG("Not scanning " + entry.path().string() + ": it loops back into the scan");
+        if (dir_ec || leads_back || chain.size() >= max_scan_depth) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (entered == max_scan_dirs) {
+            if (!capped) {
+                NEXUS_LOG_WARN("Stopped descending into " + root.string() + " after " + std::to_string(max_scan_dirs) +
+                               " folders; a symlink there may point at a large tree");
+            }
+            capped = true;
+            it.disable_recursion_pending();
+            continue;
+        }
+        ++entered;
+        chain.push_back(real);
+        if (!visit(entry)) break;
+    }
+    return ec;
+}
+
+}  // namespace
+
 AppIndexer::AppIndexer(std::shared_ptr<Database> db, std::optional<std::vector<std::filesystem::path>> directories)
     : db_(std::move(db)), directories_(std::move(directories)) {}
 
@@ -69,38 +147,28 @@ size_t AppIndexer::rebuild_index() {
     std::unordered_set<std::string> seen_ids;
 
     auto dirs = directories();
+    const auto roots = canonical_roots(dirs);
     NEXUS_LOG_INFO("Scanning " + std::to_string(dirs.size()) + " application directories...");
 
     for (const auto& dir : dirs) {
-        std::error_code ec;
-        // Non-throwing iteration: a range-for's operator++ throws on e.g. a directory vanishing mid-scan.
-        std::filesystem::recursive_directory_iterator it(
-            dir, std::filesystem::directory_options::skip_permission_denied, ec),
-            end;
-        if (ec) {
-            NEXUS_LOG_WARN("Cannot scan " + dir.string() + ": " + ec.message());
-            continue;
-        }
-        // ec is shared by is_regular_file(ec) and increment(ec); increment clears it on success.
-        for (; !ec && it != end; it.increment(ec)) {
-            const auto& entry = *it;
-            if (entry.is_regular_file(ec) && entry.path().extension() == ".desktop") {
-                const std::string id = DesktopEntry::desktop_id(entry.path(), dir);
-                if (seen_ids.count(id)) {
-                    continue;  // earlier directories (e.g. user overrides) have priority
-                }
-
-                auto parsed = DesktopEntry::parse(entry.path(), dir);
-                if (!parsed) {
-                    NEXUS_LOG_WARN("Unparseable desktop file, not masking lower-priority copies: " +
-                                   entry.path().string());
-                    continue;
-                }
-                seen_ids.insert(id);  // hidden/no-display overrides claim the ID too, masking system copies
-                if (parsed->is_valid_application()) new_apps.push_back(std::move(*parsed));
+        // Non-throwing walk: a vanishing directory mid-scan ends this directory's scan, not the others.
+        const std::error_code ec = walk_tree(dir, roots, [&](const fs::directory_entry& entry) {
+            std::error_code file_ec;
+            if (!entry.is_regular_file(file_ec) || entry.path().extension() != ".desktop") return true;
+            const std::string id = DesktopEntry::desktop_id(entry.path(), dir);
+            if (seen_ids.count(id)) {
+                return true;  // earlier directories (e.g. user overrides) have priority
             }
-        }
-        // After a failed increment the iterator is unusable: stop this directory, keep the others.
+
+            auto parsed = DesktopEntry::parse(entry.path(), dir);
+            if (!parsed) {
+                NEXUS_LOG_WARN("Unparseable desktop file, not masking lower-priority copies: " + entry.path().string());
+                return true;
+            }
+            seen_ids.insert(id);  // hidden/no-display overrides claim the ID too, masking system copies
+            if (parsed->is_valid_application()) new_apps.push_back(std::move(*parsed));
+            return true;
+        });
         if (ec) NEXUS_LOG_WARN("Scan of " + dir.string() + " stopped: " + ec.message());
     }
 
@@ -120,19 +188,29 @@ size_t AppIndexer::rebuild_index() {
 // Watches every app directory and all directories below it (rebuild_index() scans recursively, and
 // applications/kde/foo.desktop has id kde-foo). Failed/limit-hit watches just mean slower pickup via rebuild.
 void AppIndexer::watch_directories() {
-    for (const auto& configured : directories()) {
+    using AddResult = utils::FsWatcher::AddResult;
+    const auto dirs = directories();
+    const auto roots = canonical_roots(dirs);
+    for (const auto& configured : dirs) {
         std::error_code ec;
         // FsWatcher never follows symlinks, but the scan does: watch the real directory (dotfiles-linked app dirs).
-        auto dir = std::filesystem::canonical(configured, ec);
+        auto dir = fs::canonical(configured, ec);
         if (ec) dir = configured;
-        ec.clear();
-        if (watcher_->add_watch(dir.string()) != utils::FsWatcher::AddResult::Ok) continue;
-        for (std::filesystem::recursive_directory_iterator
-                 it(dir, std::filesystem::directory_options::skip_permission_denied, ec),
-             end;
-             !ec && it != end; it.increment(ec)) {
-            if (it->is_directory(ec) && !it->is_symlink(ec)) watcher_->add_watch(it->path().string());
-        }
+        const AddResult added = watcher_->add_watch(dir.string());
+        if (added == AddResult::LimitReached) return;
+        if (added != AddResult::Ok) continue;
+        // Symlinked subfolders are watched through their real path, since the watcher itself never follows links.
+        // The scan's caps bound the watch count too; past the system limit no further watch can succeed.
+        ec = walk_tree(dir, roots, [&](const fs::directory_entry& entry) {
+            std::error_code entry_ec;
+            if (!entry.is_directory(entry_ec)) return true;
+            const auto real = fs::canonical(entry.path(), entry_ec);
+            if (entry_ec) return true;
+            return watcher_->add_watch(real.string()) != AddResult::LimitReached;
+        });
+        // A cut-short walk only leaves some folders unwatched; the next rebuild walks again.
+        if (ec) NEXUS_LOG_DEBUG("Watching " + dir.string() + " stopped early: " + ec.message());
+        if (watcher_->limit_reached()) return;
     }
 }
 
@@ -147,9 +225,13 @@ bool AppIndexer::start_watching() {
     watcher_ = std::make_unique<utils::FsWatcher>(
         [rebuild](const std::vector<utils::FsEvent>& events) {
             for (const auto& ev : events) {
-                // Installers write via rename (IN_MOVED_TO); directory events cover moved-in/new subdirectories.
-                if ((ev.mask & IN_ISDIR) ||
-                    (ev.name.size() > 8 && ev.name.compare(ev.name.size() - 8, 8, ".desktop") == 0)) {
+                // Installers write via rename (IN_MOVED_TO), so the .desktop name alone decides for those.
+                const bool is_desktop = ev.name.size() > 8 && ev.name.ends_with(".desktop");
+                // Only a plain non-.desktop file that still exists is irrelevant; anything else may be a folder,
+                // a symlink to one, or one just removed (inotify sets no IN_ISDIR for symlinks).
+                std::error_code ec;
+                const bool plain_other_file = fs::is_regular_file(fs::path(ev.dir) / ev.name, ec);
+                if (is_desktop || !plain_other_file) {
                     rebuild();
                     return;
                 }

@@ -157,6 +157,35 @@ int main() {
         assert(wait_until([&] { return name_of(both, "twice").empty(); }));
     }
 
+    // a symlinked subfolder is watched through its target: an edit there is picked up
+    {
+        const fs::path vendor_real = root / "opt_vendor";
+        const fs::path apps = root / "vendor_apps";
+        fs::create_directories(vendor_real);
+        fs::create_directories(apps);
+        fs::create_directory_symlink(vendor_real, apps / "vendor");
+        AppIndexer vendor(nullptr, std::vector<fs::path>{apps});
+        vendor.rebuild_index();
+        assert(vendor.start_watching());
+        write_desktop(vendor_real, "tool.desktop", "Tool");
+        assert(wait_until([&] { return name_of(vendor, "vendor-tool") == "Tool"; }));
+    }
+
+    // creating or removing a symlinked subfolder after start is seen too (inotify reports no IN_ISDIR for links)
+    {
+        const fs::path vendor_real = root / "opt_vendor_late";
+        const fs::path apps = root / "late_link_apps";
+        write_desktop(vendor_real, "tool.desktop", "Tool");
+        fs::create_directories(apps);
+        AppIndexer late(nullptr, std::vector<fs::path>{apps});
+        late.rebuild_index();
+        assert(late.start_watching());
+        fs::create_directory_symlink(vendor_real, apps / "vendor");
+        assert(wait_until([&] { return name_of(late, "vendor-tool") == "Tool"; }));
+        fs::remove(apps / "vendor");
+        assert(wait_until([&] { return name_of(late, "vendor-tool").empty(); }));
+    }
+
     fs::remove_all(root);
     return 0;
 }

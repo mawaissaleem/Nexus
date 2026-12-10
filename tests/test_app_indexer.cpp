@@ -247,6 +247,47 @@ int main() {
         assert(find(after, "foo") && find(after, "foo")->name == "Top Foo");
     }
 
+    // Symlinked subfolders are indexed with the id of the path seen under the applications dir; loops, links
+    // back above the applications dir and over-deep trees end the scan instead of hanging or widening it.
+    {
+        const fs::path apps = root / "sl_apps";
+        const fs::path outside = root / "sl_outside";
+        write_desktop(apps, "top", "Top");
+        write_desktop(outside, "foo", "Vendor Foo");
+        fs::create_directory_symlink(outside, apps / "vendor");
+        fs::create_directory_symlink(outside, outside / "back");          // vendor/back -> vendor: a plain loop
+        fs::create_directory_symlink(apps.parent_path(), apps / "loop");  // applications/loop -> ..
+        fs::create_directory_symlink(apps, apps / "self");                // applications/self -> .
+
+        fs::path deep = root / "sl_deep";  // 30 levels, far beyond any real app tree
+        for (int i = 0; i < 30; ++i) deep /= "d";
+        write_desktop(deep, "bottom", "Bottom");
+        fs::create_directory_symlink(root / "sl_deep", apps / "deep");
+
+        AppIndexer links(nullptr, std::vector<fs::path>{apps});
+        links.rebuild_index();
+        const auto& found = *links.get_applications();
+        assert(find(found, "top"));
+        assert(find(found, "vendor-foo") && find(found, "vendor-foo")->name == "Vendor Foo");
+        assert(!find(found, "deep-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-d-bottom"));
+        assert(!find(found, "vendor-back-foo"));
+        assert(!find(found, "self-top"));
+        assert(!find(found, "loop-sl_outside-foo"));  // the parent data dir is never scanned through the link
+    }
+
+    // A symlink to a wide tree stops being descended after a bounded number of folders.
+    {
+        const fs::path apps = root / "wide_apps";
+        const fs::path wide = root / "wide_tree";
+        for (int i = 0; i < 300; ++i) write_desktop(wide / ("d" + std::to_string(i)), "app", "App");
+        fs::create_directories(apps);
+        fs::create_directory_symlink(wide, apps / "wide");
+        AppIndexer capped(nullptr, std::vector<fs::path>{apps});
+        const size_t count = capped.rebuild_index();
+        assert(count > 0);
+        assert(count < 300);
+    }
+
     // restore env
     restore_env("HOME", old_home, s_home);
     restore_env("XDG_DATA_HOME", old_xdh, s_xdh);
