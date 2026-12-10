@@ -8,6 +8,7 @@
 #include <limits>
 #include <sstream>
 #include "nexus/utils/logger.hpp"
+#include "check.hpp"
 #include <string>
 #include <cstdlib>
 #include <filesystem>
@@ -349,6 +350,39 @@ int main() {
 
         std::cerr.rdbuf(old);
         nexus::utils::Logger::instance().set_level(saved_level);
+    }
+
+    // Equal scores order by folded title, then id, then provider, whatever order the providers delivered them in.
+    {
+        auto mk = [](const char* id, const char* title, const char* provider = "") {
+            SearchResult r;
+            r.id = id;
+            r.title = title;
+            r.provider_id = provider;
+            r.score = 100.0;
+            return r;
+        };
+        // The last two share score, title and id (plugin and app ids can collide); only the provider tells them apart.
+        const std::vector<SearchResult> forward = {
+            mk("1", "Zeta"), mk("2", "alpha"),           mk("3", "Beta"),         mk("5", "beta"),
+            mk("4", "beta"), mk("7", "Gamma", "plugin"), mk("7", "gamma", "apps")};
+        std::vector<SearchResult> backward(forward.rbegin(), forward.rend());
+        std::vector<SearchResult> a = forward;
+        ranker.rank(Query("zzz"), a);
+        ranker.rank(Query("zzz"), backward);
+        // alpha, beta x3 by id, gamma x2 by provider, Zeta
+        const std::vector<std::string> expected_ids = {"2", "3", "4", "5", "7", "7", "1"};
+        const std::vector<std::string> expected_providers = {"", "", "", "", "apps", "plugin", ""};
+        CHECK_EQ(a.size(), expected_ids.size());
+        CHECK_EQ(backward.size(), expected_ids.size());
+        // The query matches nothing, so no score moved and every tie is real.
+        assert(a.front().score == a.back().score);
+        for (size_t i = 0; i < expected_ids.size(); ++i) {
+            CHECK_EQ(a[i].id, expected_ids[i]);
+            CHECK_EQ(a[i].provider_id, expected_providers[i]);
+            CHECK_EQ(backward[i].id, expected_ids[i]);
+            CHECK_EQ(backward[i].provider_id, expected_providers[i]);
+        }
     }
 
     std::cout << "All RankingEngine tests passed successfully!\n";

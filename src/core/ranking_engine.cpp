@@ -3,6 +3,9 @@
 #include "nexus/utils/logger.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
+#include <string>
+#include <vector>
 
 namespace nexus::core {
 
@@ -18,6 +21,10 @@ void RankingEngine::rank(const Query& query, std::vector<SearchResult>& results,
     // Lowest score any exact title can get: every lexical boost, provider score 0, no usage.
     const auto token_count = static_cast<double>(query.tokens().size());
     const double exact_floor = weights_.exact_match + weights_.prefix_match + (weights_.token_match * token_count);
+
+    // Folded titles, kept for the tie-break so the sort never folds again.
+    std::vector<std::string> title_keys;
+    title_keys.reserve(results.size());
 
     for (auto& res : results) {
         double lexical_score = 0.0;
@@ -81,11 +88,24 @@ void RankingEngine::rank(const Query& query, std::vector<SearchResult>& results,
         usage_score = std::min(usage_score, usage_cap);
 
         res.score = relevance + lexical_score + usage_score;
+        title_keys.push_back(std::move(title_norm));
     }
 
-    // Sort descending by score
-    std::stable_sort(results.begin(), results.end(),
-                     [](const SearchResult& a, const SearchResult& b) { return a.score > b.score; });
+    // Best score first; exact ties go by folded title, id, then provider (ids repeat across providers),
+    // so provider order never changes the result.
+    std::vector<size_t> order(results.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        if (results[a].score != results[b].score) return results[a].score > results[b].score;
+        if (title_keys[a] != title_keys[b]) return title_keys[a] < title_keys[b];
+        if (results[a].id != results[b].id) return results[a].id < results[b].id;
+        return results[a].provider_id < results[b].provider_id;
+    });
+
+    std::vector<SearchResult> sorted;
+    sorted.reserve(results.size());
+    for (const size_t i : order) sorted.push_back(std::move(results[i]));
+    results = std::move(sorted);
 }
 
 }  // namespace nexus::core
