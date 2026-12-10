@@ -4,7 +4,7 @@ A fast, keyboard-first productivity launcher for Linux.
 
 Press `Alt + Space`, type, press Enter. Nexus finds applications, evaluates expressions, opens files and folders, runs shell commands, and resolves your own aliases — from one window, without touching the mouse.
 
-> **Version 0.10.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
+> **Version 0.11.0.** Nexus is usable daily on X11 and is the author's primary launcher. It is not feature-complete: Wayland hotkey support (desktop portal or a GNOME shortcut button) is new and lightly tested, and a few rough edges are listed under [Known issues](#known-issues). Read it before installing.
 
 ![Nexus launcher](docs/media/demo.gif)
 
@@ -45,7 +45,7 @@ Nexus collapses those into a single keystroke. It is built around four ideas:
 | Feature | How to use it |
 |---|---|
 | Application search | Type any part of a name, generic name, keyword or comment |
-| Fuzzy matching | `vsc` → Visual Studio Code |
+| Fuzzy matching | `vsc` → Visual Studio Code. Matched letters are shown in bold; case is ignored for Latin (with accents), Greek, Cyrillic and Armenian letters |
 | Usage-aware ranking | Apps you launch rise for that search and similar ones; recent launches count a little more; an exact name match always stays on top |
 | Calculator | `calc 125 * 37`, `calc sqrt(144)`, `calc 2^10`, or type a bare expression |
 | Unit conversion | `120 km in miles`, `72 f to c`, `5 GB to MB`, `-5c to f` (also `to`); length, weight, temperature, data size, time, volume (litres, US gallons) and speed. `MB` is megabytes, `Mb` megabits; enter copies the number |
@@ -78,7 +78,6 @@ Esc             Close
 ## Known issues
 
 - **Wayland hotkey without the portal.** On Wayland desktops that have neither the `GlobalShortcuts` portal nor GNOME, bind `nexus --toggle` yourself in the compositor's settings. See [Wayland](#wayland).
-- **GNOME shortcut after a change.** On GNOME without the portal, changing the shortcut in Settings does not update the GNOME custom shortcut. Click **Set up GNOME shortcut** again after changing it.
 - **AppImage.** Your own `QT_QPA_PLATFORMTHEME` is not passed on to launched programs. Python 3 is not bundled; the web and system plugins need `python3` on the system.
 
 
@@ -244,7 +243,7 @@ In the launcher, `alias up >sudo apt update` works as typed. Shell aliases show 
 The global hotkey is an X11 key grab, which receives nothing under Wayland. Nexus picks what works in your session when it starts:
 
 - **Desktop portal** (for example KDE Plasma 5.27+ and GNOME 48+): Nexus asks the `GlobalShortcuts` portal for your configured shortcut. The desktop owns the key once bound, so if you change the shortcut in Settings and it does not move, change it in your system keyboard settings.
-- **GNOME without the portal** (for example GNOME 42 on Ubuntu 22.04): open Settings, Navigation tab, and click **Set up GNOME shortcut**. This adds one "Nexus" entry to GNOME's custom shortcuts that runs `nexus --toggle` with your configured shortcut; clicking again updates that entry and leaves your other shortcuts alone. Nothing is written unless you click. `Alt+Space` is GNOME's own window-menu key, so choose another shortcut first.
+- **GNOME without the portal** (for example GNOME 42 on Ubuntu 22.04): open Settings, Navigation tab, and click **Set up GNOME shortcut**. This adds one "Nexus" entry to GNOME's custom shortcuts that runs `nexus --toggle` with your configured shortcut; clicking again, or changing the shortcut in Settings later, updates that entry and leaves your other shortcuts alone. Nothing is written unless you click. `Alt+Space` is GNOME's own window-menu key, so choose another shortcut first.
 - **Other compositors without the portal**: Nexus shows a tray notice when it starts. Bind the toggle yourself in your compositor's shortcut settings:
 
 ```
@@ -326,7 +325,7 @@ cmake --build build-debug -j$(nproc)
 ctest --test-dir build-debug --output-on-failure
 ```
 
-The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, which shortcut backend a session gets, the startup problem message, query parsing, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the Settings dialog's error messages, the command line, single-instance messaging, accessibility of the launcher, result rows and Settings (screen-reader names, focus, sizing at large fonts, run offscreen), and a check that each layer includes only the layers it may depend on and no Qt outside the UI (with a fixture for each way it can be broken). Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
+The test suites cover fuzzy matching, desktop-entry parsing, ranking and a ranking-quality evaluation of fixed queries, JSON parsing, the calculator, unit conversion, URL detection, the destructive-command check, the database layer and its migrations, aliases, file search, the file indexer, the file and application watchers, the application provider and indexer, configuration, theme resolution, shortcut parsing, which shortcut backend a session gets, the startup problem message, query parsing, UTF-8 decoding, match highlighting markup, OS integration (`Executor`), the search engine, async search cancellation, the plugin protocol and host, the shipped plugins, clipboard history, confirm prompts, the Settings dialog's error messages, the command line, single-instance messaging, accessibility of the launcher, result rows and Settings (screen-reader names, focus, sizing at large fonts, run offscreen), and a check that each layer includes only the layers it may depend on and no Qt outside the UI (with a fixture for each way it can be broken). Two further suites run the real pipeline: an integration test (temp config, database, files and `.desktop` entries, through search, ranking and dispatch with fake launchers) and a failure test (corrupt database, unreadable directory, malformed config, misbehaving plugins, missing `gsettings`). A performance test runs `bench_nexus` on a small generated tree with budgets far above normal numbers, so it only fails on a real regression.
 
 Every test has one label. Run a group with `ctest --test-dir build-debug -L <label>`:
 
@@ -379,6 +378,7 @@ The specification targets under 50 ms per query and under 20 ms for cached queri
 | ~~0.8.0~~ | **Shipped.** `.deb` and AppImage packages, integration, failure and performance test suites, config and data never read from the current directory or `/tmp`, per-user single-instance socket |
 | ~~0.9.0~~ | **Shipped.** Errors that say why (CLI, tray, Settings), screen-reader names, desktop font size and focus rings, pinned AppImage runtime |
 | ~~0.10.0~~ | **Shipped.** Saves that can't half-write or silently fail, problems at start reported in one message, no default `nexus` alias, wider dangerous-command check, launcher capped to the screen and live font changes |
+| ~~0.11.0~~ | **Shipped.** Search on whole UTF-8 characters with highlighted matches, steadier ranking and result order, alias path and quoting fixes, switched-off sources not indexed, symlinked app folders, private single-instance socket |
 | 1.0.0 | Stable plugin API, security review |
 
 The file index, schema migrations and benchmarks were first planned for

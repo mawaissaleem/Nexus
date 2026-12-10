@@ -8,6 +8,121 @@ version is `0`, expect breaking changes between minor versions.
 
 ---
 
+## [0.11.0] — 2026-12-10
+
+Search now works on whole characters, so accents and non-Latin letters match
+and highlight correctly, and a batch of alias, indexing and single-instance
+edge cases is closed.
+
+### Upgrading
+
+- The first start of 0.11.0 upgrades your history database once. Search text
+  you typed before is stored lower-cased, and older builds lower-cased only
+  `A`-`Z`, so something typed as `Über` was never found again as `über`.
+  Nexus now re-folds every saved entry with the new case folding (Latin with
+  accents, Greek, Cyrillic, Armenian).
+  Entries that are already right (all plain ASCII history) are left alone, and
+  the text you typed is not changed. It runs in one transaction. If it fails
+  (a read error, for example), nothing is changed, Nexus names the reason in
+  its start message and keeps history in memory only for that run.
+- Apps in a subfolder of an applications folder get a new id (see Fixed), for
+  example a Wine shortcut `wine/Programs/Foo.desktop` was `Foo` and is now
+  `wine-Programs-Foo`. Their launch history is not moved to the new id, so
+  their learned ranking starts over. Apps directly in an applications folder
+  keep their id.
+- After the upgrade, an older Nexus refuses the database ("its schema is newer
+  than this Nexus or could not be upgraded") and uses a history that lives
+  only in memory.
+
+### Changed
+
+- Fuzzy matching works on UTF-8 characters, not bytes. Letters are matched
+  without regard to case for Latin (with accents), Greek, Cyrillic and
+  Armenian, so `ÜBER` finds `über`. A byte that is not valid UTF-8 never
+  matches a typed character, but the valid text around it still does.
+- Result titles now show the matched characters in bold, in the right place
+  for any script. The selected row's title is no longer all bold, so the
+  highlight stays visible there.
+- Results with the same score always come out in the same order (by title,
+  then id, then source). Before, the order could change with which source
+  answered first.
+- A calculator, unit-conversion or URL answer ranks like an exact title match,
+  so it is not buried under a partial hit. An acronym hit (`vsc` for Visual
+  Studio Code) now climbs the more you launch it, but an exact name still
+  always wins.
+- File search gives the ranking its best 100 matches instead of 10, so a file
+  that ranks well no longer gets cut before it can be ranked.
+- Clipboard search treats line breaks and tabs as the spaces it shows, finds
+  text beyond the shown title (the first 1 MiB of an entry), stays fast with
+  very large entries, and never cuts a UTF-8 character in the title.
+- `nexus alias add` keeps a single path with spaces as one path, for example
+  `nexus alias add r ~/My\ Docs/report.pdf`. Such a quoted path runs only when
+  it is a real program (a binary or a script starting with `#!`); documents
+  and folders open in their default app, even with the executable bit set.
+  Quoted words containing `$` or a backtick stay literal.
+- A command alias whose target is a quoted `~/` path (how `nexus alias add`
+  stores a path with spaces) now launches. Before, the `~` was not turned into
+  your home folder, so the program was not found.
+- `nexus alias` prints a problem with `aliases.json` instead of only logging
+  it.
+- Renaming an alias in Settings is one save. If it can't be saved, the old
+  alias stays as it was. Extra fields you added to an alias entry in
+  `aliases.json` (for example `"comment"`) survive a save.
+- Search directories in `config.json` are cleaned up when loaded (symlinks,
+  `..` and a trailing `/` resolved) and listed once; a relative entry means
+  relative to your home folder. `nexus dir add` and `nexus dir remove` print
+  the folder as it was stored or removed.
+- A switched-off Applications or Files source is no longer indexed or watched,
+  and switching it on or off in Settings starts or stops that work without a
+  restart. `nexus query` skips the application scan when Applications is off.
+  The tray message after a rebuild leaves a switched-off source out instead of
+  reporting 0, and says "Application and file indexing is switched off" when
+  both are off.
+- Nexus tells you at start when it can't open its history database at all
+  ("Nexus can't open its database (...); history is not saved"). An upgrade
+  error now shows the real reason from SQLite.
+- The launcher is centred in the usable screen area, so a panel or dock no
+  longer pushes it off-centre.
+- Changing the shortcut in Settings on GNOME now also updates the Nexus
+  shortcut you set up with **Set up GNOME shortcut**. Other GNOME shortcuts
+  are left alone. If GNOME refuses the change, Settings says so.
+- Apps in subfolders of an applications folder are indexed and watched when
+  the subfolder is a symlink. The scan skips folders that loop back, finds
+  apps at most 7 folders deep, and enters at most 256 folders per applications
+  folder, so a link to a huge tree can't slow it down.
+
+### Fixed
+
+- A `.desktop` file edited in place, or created empty and written later, is
+  picked up while Nexus runs. Before, only creating, moving or deleting one
+  was noticed.
+- Two apps with the same file name in different subfolders no longer hide each
+  other: their ids now follow the desktop-entry specification (`sub/app.desktop`
+  is `sub-app`). This changes the id of every app in a subfolder; see
+  Upgrading.
+- File names that are not valid UTF-8 are no longer skipped by file search.
+
+### Security
+
+- Result titles, subtitles and badges are shown as plain text. A file name,
+  clipboard entry or plugin result containing HTML used to be drawn as rich
+  text.
+- The single-instance socket no longer goes in a shared folder under a name
+  another user can take. Without a usable `XDG_RUNTIME_DIR` it lives in a
+  private `nexus-<uid>` folder (mode 0700) inside the temp directory, and Nexus refuses
+  a folder of that name that belongs to someone else or is a symlink. If there
+  is no safe folder, Nexus runs without single-instance handling and logs why.
+  A second start also ignores a listener that belongs to another user. A long
+  `TMPDIR` or `XDG_RUNTIME_DIR` no longer breaks the socket path.
+
+### Known issues
+
+- On Wayland without the `GlobalShortcuts` portal and without GNOME, bind
+  `nexus --toggle` yourself in the compositor's settings.
+- The AppImage does not pass your own `QT_QPA_PLATFORMTHEME` on to launched
+  programs, and it does not bundle Python 3: the web and system plugins need
+  `python3` on the system.
+
 ## [0.10.0] — 2026-12-01
 
 Nexus now tells you when it can't save or read its files, and no longer
@@ -727,6 +842,7 @@ Documented here deliberately rather than discovered by the next person.
 | Dependencies | Qt (`Core`, `Gui`, `Widgets`, `Network`), SQLite3, libX11 |
 | Desktop environments tested | Whatever the maintainer runs daily (X11-based). Not yet verified across GNOME, KDE, and XFCE independently |
 
+[0.11.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.11.0
 [0.10.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mawaissaleem/Nexus/releases/tag/v0.8.0
