@@ -169,6 +169,7 @@ private:
     void setup_ipc() {
         ipc_server_ = std::make_unique<QLocalServer>(&app_);
         const QString socket_name = ipc_socket_name();
+        if (socket_name.isEmpty()) return;  // no safe socket folder (already logged): run without IPC
         ipc_server_->setSocketOptions(QLocalServer::UserAccessOption);
         QLocalServer::removeServer(socket_name);  // Clean any previous stale socket file
         if (!ipc_server_->listen(socket_name)) {

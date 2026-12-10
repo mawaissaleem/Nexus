@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 using namespace nexus;
@@ -21,41 +23,81 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const QString name = QString("nexus_test_ipc_%1").arg(getpid());
 
-    // Name choice is pure: a usable runtime dir wins, otherwise the name carries the uid. No socket is touched.
-    const std::string run_dir = std::filesystem::temp_directory_path().string();
-    CHECK_EQ(ui::ipc_socket_name_for(run_dir.c_str(), 1234, "/tmp").toStdString(), run_dir + "/nexus_launcher_ipc");
-    CHECK_EQ(ui::ipc_socket_name_for(nullptr, 1234, "/tmp").toStdString(), std::string("nexus_launcher_ipc_1234"));
-    CHECK_EQ(ui::ipc_socket_name_for("", 1234, "/tmp").toStdString(), std::string("nexus_launcher_ipc_1234"));
-    CHECK_EQ(ui::ipc_socket_name_for("relative/dir", 7, "/tmp").toStdString(), std::string("nexus_launcher_ipc_7"));
-    CHECK_EQ(ui::ipc_socket_name_for("/nonexistent_nexus_run_dir", 7, "/tmp").toStdString(),
-             std::string("nexus_launcher_ipc_7"));
-    assert(name != ui::ipc_socket_name_for(run_dir.c_str(), getuid(), "/tmp"));
-    assert(name != ui::ipc_socket_name_for(nullptr, getuid(), "/tmp"));
+    // Per-process temp root; every fallback folder below is made inside it, never in the shared /tmp.
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / ("nexus_test_ipc_root_" + std::to_string(getpid()));
+    std::filesystem::create_directories(root);
+    const std::string base = root.string();
+    const unsigned uid = getuid();
+    const std::string folder = base + "/nexus-" + std::to_string(uid);
+    // Stands in for /tmp when the temp dir is too long; it must stay unused while the temp dir fits.
+    const std::string fallback = base + "/fallback";
+    std::filesystem::create_directory(fallback);
 
-    // A 200-char runtime dir or TMPDIR would overflow sun_path: the bare name, or a full path in /tmp.
-    const std::filesystem::path long_base =
-        std::filesystem::temp_directory_path() / ("nexus_test_ipc_" + std::to_string(getpid()));
-    const std::string long_dir = (long_base / std::string(200, 'y')).string();
+    // A usable runtime dir wins and needs no folder.
+    CHECK_EQ(ui::ipc_socket_name_for(base.c_str(), uid, base, fallback).toStdString(), base + "/nexus_launcher_ipc");
+    assert(!std::filesystem::exists(folder));
+
+    // Unset, empty, relative or missing runtime dir: a fresh private folder (mode 0700) holds the socket.
+    CHECK_EQ(ui::ipc_socket_name_for(nullptr, uid, base, fallback).toStdString(), folder + "/ipc");
+    CHECK_EQ(static_cast<int>(std::filesystem::status(folder).permissions() & std::filesystem::perms::mask),
+             static_cast<int>(std::filesystem::perms::owner_all));
+    // Server and client call it again: the same path, the existing folder is accepted.
+    CHECK_EQ(ui::ipc_socket_name_for("", uid, base, fallback).toStdString(), folder + "/ipc");
+    CHECK_EQ(ui::ipc_socket_name_for("relative/dir", uid, base, fallback).toStdString(), folder + "/ipc");
+    CHECK_EQ(ui::ipc_socket_name_for("/nonexistent_nexus_run_dir", uid, base, fallback).toStdString(), folder + "/ipc");
+
+    // An existing folder open to the group is rejected: no socket path, nothing is changed.
+    chmod(folder.c_str(), 0750);
+    assert(ui::ipc_socket_name_for(nullptr, uid, base, fallback).isEmpty());
+    chmod(folder.c_str(), 0707);
+    assert(ui::ipc_socket_name_for(nullptr, uid, base, fallback).isEmpty());
+    chmod(folder.c_str(), 0700);
+    assert(!ui::ipc_socket_name_for(nullptr, uid, base, fallback).isEmpty());
+
+    // A symlink to a real, private directory is rejected too (lstat, not stat).
+    const std::string target = base + "/elsewhere";
+    std::filesystem::create_directory(target);
+    chmod(target.c_str(), 0700);
+    const std::string link_uid = "4242";
+    std::filesystem::create_directory_symlink(target, base + "/nexus-" + link_uid);
+    assert(ui::ipc_socket_name_for(nullptr, 4242, base, fallback).isEmpty());
+    assert(std::filesystem::is_empty(fallback));
+
+    // A temp dir too long for sun_path: the same private folder under the fallback base, so IPC still works.
+    const std::string long_dir = base + "/" + std::string(200, 'y');
     std::filesystem::create_directories(long_dir);
-    CHECK_EQ(ui::ipc_socket_name_for(nullptr, 7, long_dir).toStdString(), std::string("/tmp/nexus_launcher_ipc_7"));
-    CHECK_EQ(ui::ipc_socket_name_for(long_dir.c_str(), 7, "/tmp").toStdString(), std::string("nexus_launcher_ipc_7"));
+    const std::string fallback_folder = fallback + "/nexus-" + std::to_string(uid);
+    CHECK_EQ(ui::ipc_socket_name_for(nullptr, uid, long_dir, fallback).toStdString(), fallback_folder + "/ipc");
+    CHECK_EQ(static_cast<int>(std::filesystem::status(fallback_folder).permissions() & std::filesystem::perms::mask),
+             static_cast<int>(std::filesystem::perms::owner_all));
+    // Both too long: no socket, and no folder made in either.
+    assert(ui::ipc_socket_name_for(nullptr, uid, long_dir, long_dir).isEmpty());
+    assert(std::filesystem::is_empty(long_dir));
+    // A runtime dir that exists but is too long for sun_path: the private temp folder instead.
+    CHECK_EQ(ui::ipc_socket_name_for(long_dir.c_str(), uid, base, fallback).toStdString(), folder + "/ipc");
+    // The accepted fallback path fits sun_path.
+    sockaddr_un addr{};
+    assert(ui::ipc_socket_name_for(nullptr, uid, base, fallback).toStdString().size() < sizeof(addr.sun_path));
 
-    // Client and server both read the name from the environment: with that long TMPDIR it is the /tmp path.
+    // Client and server both read the name from the environment: with TMPDIR set it is the private folder path.
     const char* old_tmp = std::getenv("TMPDIR");
     const char* old_run = std::getenv("XDG_RUNTIME_DIR");
     const std::string saved_tmp = old_tmp ? old_tmp : "";
     const std::string saved_run = old_run ? old_run : "";
-    setenv("TMPDIR", long_dir.c_str(), 1);
+    setenv("TMPDIR", base.c_str(), 1);
     unsetenv("XDG_RUNTIME_DIR");
-    CHECK_EQ(ui::ipc_socket_name().toStdString(), "/tmp/nexus_launcher_ipc_" + std::to_string(getuid()));
+    CHECK_EQ(ui::ipc_socket_name().toStdString(), folder + "/ipc");
     if (old_tmp) {
         setenv("TMPDIR", saved_tmp.c_str(), 1);
     } else {
         unsetenv("TMPDIR");
     }
     if (old_run) setenv("XDG_RUNTIME_DIR", saved_run.c_str(), 1);
+    // An empty name is never contacted.
+    assert(!ui::send_ipc_command(QString(), ui::kIpcClearClipboard));
     std::error_code cleanup_ec;
-    std::filesystem::remove_all(long_base, cleanup_ec);
+    std::filesystem::remove_all(root, cleanup_ec);
 
     // The client only talks to a listener of its own user; a bad fd never passes.
     int pair[2];
